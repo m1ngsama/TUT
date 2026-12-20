@@ -28,6 +28,8 @@ tag does not describe the present program or its compatibility.
 - Keyboard suspension now preserves terminal-generated signals in raw input
   mode, so the configured suspend character restores the terminal before the
   process stops and redraws it after continuation.
+- EPUB archives are read with `zip` 9.7.3 instead of 8.6.0, which is affected
+  by RUSTSEC-2026-0367, 0368, 0429, 0546 and 0548.
 
 ## 0.0.6 - 2026-08-13
 
