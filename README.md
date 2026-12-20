@@ -5,6 +5,8 @@
 
 TUT is a focused document reader for Unix terminals.
 
+![TUT reading docs/PROJECT.md: paging, then searching for "terminal" with matches highlighted](docs/images/tut-reader.webp)
+
 It reads one finite UTF-8 text document or reflowable EPUB book, presents it
 safely, and gets out of the way. TUT does not edit content, interpret document
 control sequences, fetch remote resources, or execute book scripts. Other
