@@ -20,7 +20,7 @@ rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
-zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
