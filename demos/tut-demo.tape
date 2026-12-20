@@ -19,6 +19,7 @@ Set WindowBar Colorful
 
 Hide
 Type "export PATH=$PWD/target/release:$PATH; clear" Enter
+Sleep 500ms
 Show
 
 Type "tut docs/PROJECT.md" Enter
