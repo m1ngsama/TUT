@@ -1,20 +1,17 @@
 # ![TUT — Read text and EPUB in your terminal.](docs/images/tut-banner.webp)
 
-[Install](#install-from-source) · [Usage](#usage) · [Keys](#keys) ·
-[Resume](#resume-reading) · [Limits](#input-contract-and-limits)
+[Install](#install-from-source) · [Usage](#usage) · [Resume](#resume-reading) ·
+[Keys](#keys) · [Limits](#input-contract-and-limits)
 
-Open a book, search a text file, or pipe a command's output into TUT.
-Text wraps to fit the window. EPUB books use a centered column up to 80
-cells wide.
-
-[TUT 0.1.0](https://github.com/m1ngsama/TUT/releases/tag/v0.1.0) lets you
-browse chapters by title, mark passages, and pick up where you left off.
-See the [changelog](CHANGELOG.md) for upgrade notes.
+Run `tut --resume book.epub` to pick up where you left off. Press
+<kbd>t</kbd> to browse chapters, <kbd>Enter</kbd> to jump, and <kbd>q</kbd>
+to save your place and quit. TUT also wraps text files and command output
+to fit your terminal.
 
 ## Install from source
 
-On Linux and macOS, you need Git and Rust 1.88.0 or newer.
-To build from `main`, omit the `git switch` command.
+To install [TUT 0.1.0](https://github.com/m1ngsama/TUT/releases/tag/v0.1.0)
+on Linux or macOS, you need Git and Rust 1.88.0 or newer.
 
 ```sh
 git clone https://github.com/m1ngsama/TUT.git
@@ -24,8 +21,9 @@ cargo install --path . --locked
 tut docs/PROJECT.md
 ```
 
-Press Space to turn the page. Type `/terminal` and press Enter to highlight
-matches. Press `n` to jump to the next one and `q` to quit.
+Press <kbd>Space</kbd> to turn the page. Type `/terminal` and press
+<kbd>Enter</kbd> to highlight matches. Press <kbd>n</kbd> for the next
+match or <kbd>q</kbd> to quit.
 
 <details>
 <summary>Watch the terminal demo</summary>
@@ -58,12 +56,15 @@ git log --oneline | tut -
 ```
 
 TUT reads UTF-8 text and DRM-free, reflowable EPUB 2 and EPUB 3 books.
-It displays control characters as text, ignores scripts, and never
-fetches remote content.
+It shows replacement characters for terminal control codes, ignores
+scripts, and never fetches remote content.
 
-With `tut -`, TUT reads standard input into a private snapshot. It waits
-for EOF before opening the reader, so use a command that finishes.
-Keyboard input comes from the controlling terminal through `/dev/tty`.
+Standard output must be a terminal. Opening a file also requires a
+terminal on standard input.
+
+When you pipe text into `tut -`, TUT reads keystrokes from `/dev/tty`.
+It waits for EOF before opening a private snapshot of the input, so use
+a command that finishes.
 
 <details>
 <summary>Command-line options and special filenames</summary>
@@ -89,10 +90,7 @@ TUT home page: https://github.com/m1ngsama/TUT
 ```
 <!-- END TUT HELP -->
 
-Use `tut -- -notes.txt` for a name that starts with a dash. Use `tut ./-` for
-a file named `-`.
-
-The `--log-file` option takes precedence over `TUT_LOG_FILE`.
+For example, run `tut -- -notes.txt` to open a file named `-notes.txt`.
 
 </details>
 
@@ -264,10 +262,10 @@ to `tut -`.
 
 ## Session logging
 
-Session logging is disabled unless `--log-file` or `TUT_LOG_FILE` is supplied.
-The log is opened in append mode and contains a schema marker, aggregate source
-size and runtime metrics, and the session outcome. It does not contain document
-content, filenames, search queries, or keystrokes.
+TUT logs sessions only when you set `--log-file` or `TUT_LOG_FILE`. The
+command-line option takes precedence. TUT appends a schema marker, aggregate
+source size and runtime metrics, and the session outcome. Logs exclude
+document content, filenames, search queries, and keystrokes.
 
 New logs are created with owner-only permissions. Existing logs must be regular
 files with no group or other permissions. Keep the log separate from the input
@@ -281,9 +279,11 @@ errors during these final steps.
 
 [![CI](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml/badge.svg)](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml)
 
-See the [project principles](docs/PROJECT.md) for how TUT handles terminal
-cleanup and keeps layout and search interruptible. [CONTRIBUTING.md](CONTRIBUTING.md)
-explains how to set up the toolchain and install `cargo-audit`.
+To build from `main`, skip the `git switch` step in the
+[installation instructions](#install-from-source).
+The [contributing guide](CONTRIBUTING.md) covers the toolchain and
+`cargo-audit`. The [project principles](docs/PROJECT.md) explain how TUT
+restores the terminal and keeps layout and search interruptible.
 
 Run the local checks from the repository root.
 
@@ -298,8 +298,9 @@ make distcheck
 CI tests the current toolchain and Rust 1.88.0 on Ubuntu, plus the current
 toolchain on macOS.
 
-The terminal reader starts at `v0.0.2`. The `v0.0.1`, `v2`, and date or hash
-tags belong to an earlier browser project.
+See the [changelog](CHANGELOG.md) for upgrade notes. The terminal reader
+starts at `v0.0.2`. The `v0.0.1`, `v2`, and date or hash tags belong to
+an earlier browser project.
 
 ## Reporting problems
 
