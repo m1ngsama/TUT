@@ -28,11 +28,7 @@ pub(super) struct Positions {
 
 impl Positions {
     pub(super) fn open(key: [u64; 10], log_path: Option<&Path>) -> io::Result<Self> {
-        let base = state_base(
-            env::var_os("XDG_STATE_HOME").map(PathBuf::from),
-            env::var_os("HOME").map(PathBuf::from),
-        )?;
-        Self::in_directory(&base.join("tut"), key, log_path)
+        Self::in_directory(&state_directory()?, key, log_path)
     }
 
     fn in_directory(path: &Path, key: [u64; 10], log_path: Option<&Path>) -> io::Result<Self> {
@@ -40,23 +36,8 @@ impl Positions {
         let directory = File::from(fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())?);
         let metadata = directory.metadata()?;
         require_private(&metadata)?;
-        if let Some(log) = log_path
-            && log.file_name().is_some_and(|leaf| {
-                leaf.as_encoded_bytes()
-                    .eq_ignore_ascii_case(NAME.as_bytes())
-            })
-        {
-            let parent = log
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            if FileIdentity::from_metadata(&parent.metadata()?)
-                == FileIdentity::from_metadata(&metadata)
-            {
-                return Err(io::Error::other(
-                    "session log conflicts with the reading positions file",
-                ));
-            }
+        if let Some(log) = log_path {
+            check_log_path(log, Some(metadata))?;
         }
         Ok(Self { directory, key })
     }
@@ -183,13 +164,70 @@ impl Positions {
     }
 }
 
+fn state_directory() -> io::Result<PathBuf> {
+    state_base(
+        env::var_os("XDG_STATE_HOME").map(PathBuf::from),
+        env::var_os("HOME").map(PathBuf::from),
+    )
+    .map(|base| base.join("tut"))
+}
+
+fn has_positions_name(log: &Path) -> bool {
+    log.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(NAME))
+}
+
+pub(super) fn check_log_path(log: &Path, directory: Option<Metadata>) -> io::Result<()> {
+    if !has_positions_name(log) {
+        return Ok(());
+    }
+    let directory = match directory {
+        Some(directory) => directory,
+        None => match state_directory().and_then(|path| path.metadata()) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        },
+    };
+    let parent = log
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    require_distinct(&parent.metadata()?, &directory)
+}
+
+pub(super) fn check_open_log(path: &Path, log: &Metadata) -> io::Result<()> {
+    if log.nlink() <= 1 && !has_positions_name(path) {
+        return Ok(());
+    }
+    match state_directory().and_then(|path| path.join(NAME).symlink_metadata()) {
+        Ok(state) => require_distinct(log, &state),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn require_distinct(log: &Metadata, state: &Metadata) -> io::Result<()> {
+    if FileIdentity::from_metadata(log) == FileIdentity::from_metadata(state) {
+        return Err(io::Error::other(
+            "session log conflicts with the reading positions file",
+        ));
+    }
+    Ok(())
+}
+
 fn state_base(xdg: Option<PathBuf>, home: Option<PathBuf>) -> io::Result<PathBuf> {
     xdg.filter(|p| p.is_absolute())
         .or_else(|| {
             home.filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/state"))
         })
-        .ok_or_else(|| io::Error::other("set an absolute XDG_STATE_HOME or HOME to resume reading"))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "set an absolute XDG_STATE_HOME or HOME to resume reading",
+            )
+        })
 }
 
 fn require_private(metadata: &Metadata) -> io::Result<()> {

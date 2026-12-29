@@ -1600,6 +1600,28 @@ mod pty {
     }
 
     #[test]
+    fn idle_first_open_preserves_progress_from_another_reader() {
+        let home = tempdir().unwrap();
+        let path = home.path().join("notes");
+        std::fs::write(&path, "START\n1\n2\n3\n4\n5\n6\n7\n8\nLAST_LINE").unwrap();
+        let input = TestInput::Path(&path);
+        let mut idle = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        idle.wait_for(b"START").unwrap();
+        let mut active = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        active.wait_for(b"START").unwrap();
+        active.write_command(b"G").unwrap();
+        active.wait_for(b"LAST_LINE").unwrap();
+        quit_reader(active);
+        let positions = home.path().join("tut/positions");
+        let before = std::fs::read(&positions).unwrap();
+        quit_reader(idle);
+        assert_eq!(std::fs::read(positions).unwrap(), before);
+        let mut reopened = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        reopened.wait_for(b"LAST_LINE").unwrap();
+        quit_reader(reopened);
+    }
+
+    #[test]
     fn resume_does_not_overwrite_a_newer_position_from_an_idle_reader() {
         let home = tempdir().unwrap();
         let path = save_passage(home.path());
@@ -1676,6 +1698,70 @@ mod pty {
         next.wait_for(b"section 2/2").unwrap();
         next.wait_for(b"EPUB_SECOND_SECTION_SENTINEL").unwrap();
         quit_reader(next);
+    }
+
+    #[test]
+    fn session_log_cannot_overwrite_saved_positions_without_resume() {
+        let home = tempdir().unwrap();
+        let input = save_passage(home.path());
+        let saved = home.path().join("tut/positions");
+        let before = std::fs::read(&saved).unwrap();
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(home.path().join("tut"), &alias).unwrap();
+        let log = alias.join("positions");
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::Path(&input),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(1));
+        assert!(String::from_utf8_lossy(&pty.stderr_output).contains("reading positions"));
+        assert_eq!(std::fs::read(saved).unwrap(), before);
+        pty.assert_restored();
+    }
+
+    #[test]
+    fn session_log_cannot_append_through_a_link_to_saved_positions() {
+        let home = tempdir().unwrap();
+        let input = save_passage(home.path());
+        let saved = home.path().join("tut/positions");
+        let before = std::fs::read(&saved).unwrap();
+        let log = home.path().join("output.log");
+        std::fs::hard_link(&saved, &log).unwrap();
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::Path(&input),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(1));
+        assert!(String::from_utf8_lossy(&pty.stderr_output).contains("reading positions"));
+        assert_eq!(std::fs::read(saved).unwrap(), before);
+        pty.assert_restored();
+    }
+
+    #[test]
+    fn unrelated_log_named_positions_does_not_create_a_state_directory() {
+        let home = tempdir().unwrap();
+        let log = home.path().join("positions");
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::StandardInput(b"OPENING\n"),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        quit_reader(pty);
+        assert!(
+            std::fs::read_to_string(log)
+                .unwrap()
+                .contains("outcome=normal")
+        );
+        assert!(!home.path().join("tut").exists());
     }
 
     #[test]

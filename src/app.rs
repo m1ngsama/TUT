@@ -2128,13 +2128,14 @@ impl App {
         if book.sections().is_empty() {
             return consumed;
         }
-        let origin = match (self.viewport_request, self.focused_book_match) {
-            (Some(ViewportRequest::Section { target }), _) => target,
-            (_, Some(at)) => book
-                .section_at_or_before(at)
-                .map_or(at, BookSection::target),
-            _ => self.section_focus.unwrap_or(self.anchor),
+        let focus = match self.viewport_request {
+            Some(ViewportRequest::Section { target }) => Some(target),
+            _ => self.section_focus.or(self.focused_book_match),
         };
+        let origin = focus.map_or(self.anchor, |at| {
+            book.section_at_or_before(at)
+                .map_or(at, BookSection::target)
+        });
         let mut target = origin;
         for _ in 0..count {
             let section = if forward {
@@ -3465,6 +3466,42 @@ mod tests {
         app.update(Action::DocumentStart).unwrap();
         mark(&mut app, MarkCommand::Jump, 'a');
         assert_eq!(app.anchor, offsets.section_targets[2]);
+    }
+
+    #[test]
+    fn previous_section_from_a_mark_matches_the_original_search_jump() {
+        let (mut app, offsets) = book_reader(80, 10);
+        commit(&mut app, "second target");
+        mark(&mut app, MarkCommand::Save, 'a');
+        app.update(Action::PreviousSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, offsets.section_targets[0]);
+
+        mark(&mut app, MarkCommand::Jump, 'a');
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "second target"
+        );
+        app.update(Action::PreviousSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, offsets.section_targets[0]);
+    }
+
+    #[test]
+    fn counted_previous_sections_start_in_the_resumed_passage_before_layout_finishes() {
+        let (mut app, offsets) = book_reader(80, 10);
+        commit(&mut app, "third target");
+        app.frame_displayed();
+
+        let mut resumed = App::new(book_document().0);
+        resumed.resume_at(app.last_displayed().unwrap()).unwrap();
+        resumed
+            .update(Action::Resize(Geometry::new(40, 8)))
+            .unwrap();
+        enter_repeat(&mut resumed, "2");
+        resumed.update(Action::PreviousSection).unwrap();
+        settle(&mut resumed);
+        assert_eq!(resumed.anchor, offsets.section_targets[0]);
     }
 
     #[test]

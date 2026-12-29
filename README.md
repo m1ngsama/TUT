@@ -121,7 +121,8 @@ usual opening position.
 
 Without `--resume`, TUT neither reads nor writes saved positions. Standard
 input always skips them. Interrupting a session leaves the previous position
-intact.
+intact. If you quit at the position where you started, TUT leaves any
+progress saved by another window alone.
 
 TUT keeps up to 128 file fingerprints and text offsets in
 `$XDG_STATE_HOME/tut/positions`. If `XDG_STATE_HOME` is empty, unset, or
@@ -266,8 +267,12 @@ size and runtime metrics, and the session outcome. It does not contain document
 content, filenames, search queries, or keystrokes.
 
 New logs are created with owner-only permissions. Existing logs must be regular
-files with no group or other permissions, and a log may not alias the input
-document or a standard stream.
+files with no group or other permissions. Keep the log separate from the input
+document, standard streams, and the positions file, even without `--resume`.
+
+The session summary records how reading ended. TUT saves progress after
+closing the log and restoring signal handlers. Check the exit status for
+errors during these final steps.
 
 ## Development
 

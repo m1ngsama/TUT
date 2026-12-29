@@ -79,6 +79,7 @@ Restore the last reading position for an unchanged local text or EPUB file.
 Press q to save the last passage displayed.
 TUT locates the passage again at the current terminal width.
 An interrupt leaves the previous position intact.
+Quitting at the starting position preserves progress saved by another window.
 TUT ignores this option for standard input.
 Without this option, TUT neither reads nor writes saved positions.
 .TP
@@ -88,7 +89,12 @@ Append typed session and runtime events to
 The log contains aggregate event and timing data, not document contents or
 the document pathname.
 An existing log must be a regular file accessible only by its owner.
-The log must not be a standard stream or the input document.
+Keep the log separate from standard streams, the input document, and
+the positions file, even without
+.BR \-\-resume .
+The session summary describes how reading ended.
+Check the exit status for later errors while restoring signal handlers
+or saving progress.
 The pathname may instead be supplied as the following argument, as in
 .BR "\-\-log-file FILE" .
 .TP
