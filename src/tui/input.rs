@@ -1,6 +1,6 @@
 use std::ops::{BitOr, BitOrAssign};
 
-use crate::app::{Action, ContentMode, Geometry, Mode};
+use crate::app::{Action, ContentMode, Geometry, MarkCommand, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
@@ -186,6 +186,18 @@ pub(super) fn map_event(
     match mode {
         Mode::Content(ContentMode::Reading) => map_reading_key(key, repeat_active),
         Mode::Content(ContentMode::SearchInput { .. }) => map_search_key(key),
+        Mode::Mark(_) => match (key.code, key.modifiers, key.kind) {
+            (KeyCode::Char(letter @ 'a'..='z'), KeyModifiers::NONE, KeyEventKind::Press) => {
+                Some(Action::MarkLetter(letter))
+            }
+            (
+                KeyCode::Modifier | KeyCode::CapsLock | KeyCode::ScrollLock | KeyCode::NumLock,
+                _,
+                _,
+            ) => None,
+            (_, _, KeyEventKind::Press) => Some(Action::CancelMark),
+            _ => None,
+        },
         Mode::Sections { .. } => match (key.code, key.modifiers, key.kind) {
             (KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Press) => Some(Action::OpenSection),
             (KeyCode::Esc | KeyCode::Char('t'), KeyModifiers::NONE, KeyEventKind::Press) => {
@@ -213,6 +225,12 @@ fn map_reading_key(key: KeyEvent, repeat_active: bool) -> Option<Action> {
         }
         (KeyCode::Char('['), KeyModifiers::NONE) => Some(Action::PreviousSection),
         (KeyCode::Char(']'), KeyModifiers::NONE) => Some(Action::NextSection),
+        (KeyCode::Char('m'), KeyModifiers::NONE) if key.kind == KeyEventKind::Press => {
+            Some(Action::BeginMark(MarkCommand::Save))
+        }
+        (KeyCode::Char('\''), KeyModifiers::NONE) if key.kind == KeyEventKind::Press => {
+            Some(Action::BeginMark(MarkCommand::Jump))
+        }
         (KeyCode::Char('t'), KeyModifiers::NONE) if key.kind == KeyEventKind::Press => {
             Some(Action::ShowSections)
         }
@@ -492,6 +510,49 @@ mod tests {
         assert_eq!(
             map(true, key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             Some(Action::Interrupt)
+        );
+    }
+
+    #[test]
+    fn mark_commands_take_one_pressed_letter_only_while_reading() {
+        let save = key(KeyCode::Char('m'), KeyModifiers::NONE);
+        let jump = key(KeyCode::Char('\''), KeyModifiers::NONE);
+        assert_eq!(
+            map_event(&reading_mode(), false, save),
+            Some(Action::BeginMark(MarkCommand::Save))
+        );
+        assert_eq!(
+            map_event(&reading_mode(), false, jump),
+            Some(Action::BeginMark(MarkCommand::Jump))
+        );
+        let naming = Mode::Mark(MarkCommand::Save);
+        assert_eq!(
+            map_event(&naming, false, key(KeyCode::Char('q'), KeyModifiers::NONE)),
+            Some(Action::MarkLetter('q'))
+        );
+        assert_eq!(
+            map_event(
+                &naming,
+                false,
+                repeated_key(KeyCode::Char('m'), KeyModifiers::NONE)
+            ),
+            None
+        );
+        assert_eq!(
+            map_event(&naming, false, key(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(Action::CancelMark)
+        );
+        let search = Mode::Content(ContentMode::SearchInput {
+            draft: String::new(),
+            limit_hit: false,
+        });
+        assert_eq!(
+            map_event(&search, false, save),
+            Some(Action::SearchInsert('m'))
+        );
+        assert_eq!(
+            map_event(&search, false, jump),
+            Some(Action::SearchInsert('\''))
         );
     }
 

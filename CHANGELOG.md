@@ -10,6 +10,8 @@ tag does not describe the present program or its compatibility.
 
 ### Added
 
+- Set a session mark with `ma` and return with `'a`. Use any lowercase
+  letter from a to z. Marks follow the text when the window changes size.
 - Press `t` in an EPUB to browse sections by title. Enter jumps to the
   selected section. Esc returns to your place without clearing the search.
   The selected title appears in reverse video next to the `>` pointer.
