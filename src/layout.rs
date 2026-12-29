@@ -635,6 +635,30 @@ struct SoftWrap<C> {
     column_after: DisplayColumn,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrapClass {
+    Opening,
+    Closing,
+    NonbreakingSpace,
+    Other,
+}
+
+impl WrapClass {
+    fn of(grapheme: &str) -> Self {
+        match grapheme.chars().next() {
+            Some(
+                '（' | '［' | '｛' | '〔' | '【' | '〖' | '〈' | '《' | '「' | '『' | '“' | '‘',
+            ) => Self::Opening,
+            Some(
+                '，' | '。' | '、' | '：' | '；' | '！' | '？' | '）' | '］' | '｝' | '〕' | '】'
+                | '〗' | '〉' | '》' | '」' | '』' | '”' | '’',
+            ) => Self::Closing,
+            Some('\u{a0}' | '\u{202f}') => Self::NonbreakingSpace,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProjectedScanKey {
     document_id: DocumentId,
@@ -738,7 +762,9 @@ where
     rows: usize,
     column: DisplayColumn,
     soft_wrap: Option<SoftWrap<S::Checkpoint>>,
-    before_last_text: Option<SoftWrap<S::Checkpoint>>,
+    space_fallback: Option<SoftWrap<S::Checkpoint>>,
+    before_group: Option<SoftWrap<S::Checkpoint>>,
+    after_opening: bool,
     sink: S,
 }
 
@@ -777,7 +803,9 @@ where
             rows: 0,
             column: DisplayColumn::ZERO,
             soft_wrap: None,
-            before_last_text: None,
+            space_fallback: None,
+            before_group: None,
+            after_opening: false,
             sink,
         })
     }
@@ -831,46 +859,61 @@ where
                 }
                 self.column = DisplayColumn::ZERO;
                 self.soft_wrap = None;
-                self.before_last_text = None;
+                self.space_fallback = None;
+                self.before_group = None;
+                self.after_opening = false;
                 continue;
             }
 
-            let fullwidth_comma = atom.source_text.starts_with('，');
+            let class = WrapClass::of(atom.source_text);
+            let text = atom.kind() == DisplayAtomKind::Text && !atom.is_unicode_whitespace();
+            let joins_previous = text && (self.after_opening || class == WrapClass::Closing);
             loop {
                 let projected = atom
                     .project(self.column, self.key.width)
                     .expect("only line feeds have no projection");
                 if projected.fits_after(self.column, self.key.width) {
-                    if !fullwidth_comma {
-                        self.before_last_text = (atom.kind() == DisplayAtomKind::Text
-                            && !atom.is_unicode_whitespace())
-                        .then(|| SoftWrap {
+                    if !joins_previous {
+                        self.before_group = text.then(|| SoftWrap {
                             source_end: source.start(),
                             checkpoint: self.sink.checkpoint(),
                             column_after: self.column,
                         });
                     }
+                    self.after_opening = class == WrapClass::Opening;
                     self.column = self.column.plus(projected.width());
                     self.sink.push(projected)?;
                     if atom.is_unicode_whitespace() {
-                        self.soft_wrap = Some(SoftWrap {
+                        let boundary = SoftWrap {
                             source_end: source.end(),
                             checkpoint: self.sink.checkpoint(),
                             column_after: self.column,
-                        });
+                        };
+                        if class == WrapClass::NonbreakingSpace {
+                            self.space_fallback = Some(boundary);
+                        } else {
+                            self.soft_wrap = Some(boundary);
+                            self.space_fallback = None;
+                        }
                     }
                     self.cursor = source.end();
                     meter.charge(source);
                     break;
                 }
 
-                let wrap = self.soft_wrap.take().or_else(|| {
-                    self.before_last_text.take().filter(|saved| {
-                        fullwidth_comma
-                            && projected
-                                .fits_after(self.column.minus(saved.column_after), self.key.width)
-                    })
-                });
+                let wrap = self
+                    .soft_wrap
+                    .take()
+                    .or_else(|| self.space_fallback.take())
+                    .or_else(|| {
+                        self.before_group.take().filter(|saved| {
+                            joins_previous
+                                && projected.fits_after(
+                                    self.column.minus(saved.column_after),
+                                    self.key.width,
+                                )
+                        })
+                    });
                 if let Some(saved) = wrap {
                     let boundary = VisualRowBoundary {
                         end: saved.source_end,
@@ -888,8 +931,11 @@ where
                         return Ok(self.finish(extent));
                     }
                     self.column = self.column.minus(saved.column_after);
-                    if let Some(last) = &mut self.before_last_text {
-                        last.column_after = last.column_after.minus(saved.column_after);
+                    for pending in [&mut self.space_fallback, &mut self.before_group]
+                        .into_iter()
+                        .flatten()
+                    {
+                        pending.column_after = pending.column_after.minus(saved.column_after);
                     }
                 } else {
                     let boundary = VisualRowBoundary {
@@ -1553,6 +1599,80 @@ mod tests {
         let (_, rows, _) =
             project_incrementally(&mut fixture, &narrow, SourceOffset::ZERO, 5, 1, 1);
         assert_eq!(rows.text_rows(), ["甲", "乙", "，", "丙", "，"]);
+    }
+
+    #[test]
+    fn chinese_closing_marks_stay_with_the_preceding_grapheme() {
+        let text = "甲乙丙丁。戊\n甲乙丙！》\n甲乙丙、）";
+        let (mut fixture, layout) = case(text, 8, 6);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 6, 1, 1);
+        assert_eq!(
+            rows.text_rows(),
+            ["甲乙丙", "丁。戊", "甲乙", "丙！》", "甲乙", "丙、）"]
+        );
+        assert_eq!(
+            fixture.cache.metrics().grapheme_emissions(),
+            text.graphemes(true).count()
+        );
+    }
+
+    #[test]
+    fn chinese_opening_marks_move_with_their_text_across_pages() {
+        let (mut fixture, layout) = case("甲乙丙《书》\n甲乙「《书》", 8, 3);
+        let (page, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 1, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲乙丙"]);
+        assert_eq!(page.next, Some(SourceOffset::from_usize("甲乙丙".len())));
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, page.next.unwrap(), 3, 1, 1);
+        assert_eq!(rows.text_rows(), ["《书》", "甲乙", "「《书》"]);
+    }
+
+    #[test]
+    fn chinese_punctuation_respects_explicit_breaks_spaces_and_narrow_rows() {
+        let (mut fixture, layout) = case("甲《\r\n。乙\n甲《 乙。\n甲乙。", 5, 6);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 6, 1, 1);
+        assert_eq!(
+            rows.text_rows(),
+            ["甲《", "。乙", "甲《 ", "乙。", "甲", "乙。"]
+        );
+
+        let (mut fixture, layout) = case("《甲》乙。", 2, 5);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 5, 1, 1);
+        assert_eq!(rows.text_rows(), ["《", "甲", "》", "乙", "。"]);
+    }
+
+    #[test]
+    fn nonbreaking_spaces_prefer_an_earlier_word_boundary() {
+        let text = "A 12\u{a0}kg\nB 12\u{202f}kg\nC 1\u{a0}\u{202f}g";
+        let (mut fixture, layout) = case(text, 5, 6);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 6, 1, 1);
+        assert_eq!(
+            rows.text_rows(),
+            [
+                "A ",
+                "12\u{a0}kg",
+                "B ",
+                "12\u{202f}kg",
+                "C ",
+                "1\u{a0}\u{202f}g"
+            ]
+        );
+    }
+
+    #[test]
+    fn nonbreaking_space_fallback_survives_a_wrap_and_a_page_boundary() {
+        let (mut fixture, layout) = case("A 1\u{a0}23456", 5, 3);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 3, 1, 1);
+        assert_eq!(rows.text_rows(), ["A ", "1\u{a0}", "23456"]);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::new(2), 2, 1, 1);
+        assert_eq!(rows.text_rows(), ["1\u{a0}", "23456"]);
     }
 
     #[test]

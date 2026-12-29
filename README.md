@@ -112,7 +112,8 @@ when both are set.
 
 ## Keys
 
-Press `F1` in TUT for a guide adapted to the current terminal size.
+Press `F1` for a keyboard guide. It uses shorter descriptions in narrow
+windows and shows the full guide when both the width and height allow.
 
 ### Reading
 
@@ -143,8 +144,11 @@ the count above 9999 is rejected while the existing prefix is preserved.
 
 ### EPUB sections
 
+The title, status line, and keyboard hints align with the reading column.
+When sections are available, the reading hints include `t`.
 Press `t` while reading to select a section by title. The list opens at the
 current section, or the first entry if you are reading the front matter.
+A `>` pointer and reverse video mark the selected title.
 Use `j` and `k` or the arrow keys to move, PageDown and PageUp to page,
 and `g` or `G` to reach the first or last entry. Press Enter to jump.
 Esc or `t` returns to your place. Both actions preserve the search query.
@@ -171,6 +175,11 @@ bytes. `n` and `N` wrap around the document. Up does nothing when the draft is
 nonempty, and TUT does not maintain a multi-entry search history. Help opened
 from search input closes only with Esc or `F1`.
 
+In an EPUB, the search draft starts at the left edge of the reading column.
+Long drafts show the most recent text. Progress and section details appear
+on the right when space allows. Matches use reverse video. The current
+match also has an underline and bold text, even inside a heading.
+
 ## Input contract and limits
 
 | Property | Current behavior |
@@ -182,7 +191,8 @@ from search input closes only with Esc or `F1`.
 | EPUB linear spine | Source content across all linear-spine chapters is limited to 128 MiB combined |
 | EPUB projected text | The UTF-8 text produced from an EPUB is limited to 32 MiB |
 | Layout | Automatic soft wrap; EPUB reading columns are centered and capped at 80 cells |
-| Chinese punctuation | Soft wrapping keeps a fullwidth comma (`，`) with the preceding character when both fit |
+| Chinese punctuation | Soft wrapping keeps common opening marks such as `《` with the next character and closing marks such as `，。！？》` with the previous one when they fit |
+| Nonbreaking spaces | Prefer an earlier ordinary space to breaking at U+00A0 or U+202F. Either can still end a line when no other space is available |
 | Line endings | LF, CRLF, and CR are recognized |
 | Tabs | Expanded to four-column tab stops |
 | Control sequences | Displayed inertly; ANSI styling is not interpreted |

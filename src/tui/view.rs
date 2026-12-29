@@ -67,38 +67,38 @@ const COMMITTED_SEARCH_FOOTER: &[CopyTier] = &[
 ];
 const BOOK_READER_FOOTER: &[CopyTier] = &[
     CopyTier {
-        min_columns: 80,
-        text: "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches",
+        min_columns: 72,
+        text: "q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages",
     },
     CopyTier {
-        min_columns: 40,
-        text: "q quit F1 help [/] sections / search",
+        min_columns: 36,
+        text: "q quit F1 help / search t sections",
     },
     CopyTier {
         min_columns: 20,
-        text: "q quit [/] F1 help",
+        text: "q quit F1 t list /",
     },
     CopyTier {
         min_columns: 16,
-        text: "q quit [/] F1",
+        text: "q quit F1 t list",
     },
 ];
 const BOOK_COMMITTED_SEARCH_FOOTER: &[CopyTier] = &[
     CopyTier {
-        min_columns: 80,
-        text: "Esc clear  n/N matches  [/] sections  q quit  F1 help  / new search",
+        min_columns: 72,
+        text: "Esc clear  n/N matches  / search  t sections  [ ] prev/next  q quit  F1",
     },
     CopyTier {
-        min_columns: 40,
-        text: "Esc clear n/N [/] sections q quit F1",
+        min_columns: 36,
+        text: "Esc clear n/N t list [ ] q quit F1",
     },
     CopyTier {
         min_columns: 20,
-        text: "Esc [/] n/N q",
+        text: "Esc clear n/N t q F1",
     },
     CopyTier {
         min_columns: 16,
-        text: "Esc [/] n/N q",
+        text: "Esc n/N t list q",
     },
 ];
 const SEARCH_INPUT_FOOTER: &[CopyTier] = &[
@@ -180,6 +180,30 @@ const TINY_COPY: &[CopyTier] = &[
         min_columns: 1,
         text: "q",
     },
+];
+const NARROW_HELP: &[&str] = &[
+    "1-9 + j/k repeat",
+    "/ search",
+    "n/N next/prev",
+    "j/k down/up",
+    "Space/b pages",
+    "g/G start/end",
+    "^D/^U half page",
+    "Esc clear search",
+    "q quit reader",
+    "Ctrl-C interrupt",
+];
+const SHORT_HELP: &[&str] = &[
+    "1-9  repeat a motion",
+    "/ search  Up recall",
+    "n/N  next/prev match",
+    "j/k  line down/up",
+    "Space/b  page down/up",
+    "g/G  start/end",
+    "Ctrl-D/U  half page",
+    "Esc  clear search",
+    "q    quit reader",
+    "Ctrl-C  interrupt",
 ];
 const COMPACT_HELP: &[&str] = &[
     "1-9 + j/k/page/n/N    repeat relative",
@@ -268,16 +292,10 @@ fn render_reader(
     let content = centered_column(area, state.body_width);
     let header_text = view_header_text(state.filename, state.path, state.book, content.width)?;
     let status_text = status_text(state, content.width)?;
-    let help_text = view_footer_for(
-        state.status,
-        state.book.is_some_and(|book| book.section_total != 0),
-        area.width,
-    );
     let body_height = area.height - 3;
     let header = Rect::new(content.x, area.y, content.width, 1);
     let body = Rect::new(content.x, area.y + 1, content.width, body_height);
     let status = Rect::new(content.x, area.y + 1 + body_height, content.width, 1);
-    let help = Rect::new(area.x, area.y + 2 + body_height, area.width, 1);
 
     render_projected_line(frame.buffer_mut(), header, &header_text, symbols)?;
     render_body(
@@ -288,8 +306,13 @@ fn render_reader(
         symbols,
     )?;
     render_projected_line(frame.buffer_mut(), status, &status_text, symbols)?;
-    render_projected_line(frame.buffer_mut(), help, help_text, symbols)?;
-    Ok(())
+    render_footer(
+        frame.buffer_mut(),
+        content,
+        state.book,
+        state.status,
+        symbols,
+    )
 }
 
 fn render_pending(
@@ -301,21 +324,34 @@ fn render_pending(
     let content = centered_column(area, state.body_width);
     let header_text = view_header_text(state.filename, state.path, state.book, content.width)?;
     let status_text = pending_status_text(state.status, state.repeat, content.width)?;
-    let footer_text = view_footer_for(
-        state.status,
-        state.book.is_some_and(|book| book.section_total != 0),
-        area.width,
-    );
     let body_height = area.height - 3;
     let header = Rect::new(content.x, area.y, content.width, 1);
     let body = Rect::new(content.x, area.y + 1, content.width, body_height);
     let status = Rect::new(content.x, area.y + 1 + body_height, content.width, 1);
-    let footer = Rect::new(area.x, area.y + 2 + body_height, area.width, 1);
 
     render_projected_line(frame.buffer_mut(), header, &header_text, symbols)?;
     render_centered_line(frame.buffer_mut(), body, PENDING_MESSAGE, symbols)?;
     render_projected_line(frame.buffer_mut(), status, &status_text, symbols)?;
-    render_projected_line(frame.buffer_mut(), footer, footer_text, symbols)
+    render_footer(
+        frame.buffer_mut(),
+        content,
+        state.book,
+        state.status,
+        symbols,
+    )
+}
+
+fn render_footer(
+    buffer: &mut Buffer,
+    content: Rect,
+    book: Option<BookState<'_>>,
+    status: SearchStatus<'_>,
+    symbols: &mut FrameSymbolMeter,
+) -> Result<(), TutError> {
+    let sections = book.is_some_and(|book| book.section_total != 0);
+    let text = view_footer_for(status, sections, content.width);
+    let row = Rect::new(content.x, content.bottom() - 1, content.width, 1);
+    render_projected_line(buffer, row, text, symbols)
 }
 
 fn centered_column(area: Rect, width: u16) -> Rect {
@@ -384,13 +420,16 @@ fn render_sections(
         .min(sections.len().saturating_sub(visible));
     for (index, y) in (first..sections.len()).zip(area.y + 1..footer.y) {
         let section = &sections[index];
-        if index == selected {
+        let style = if index == selected {
             render_projected_line(buffer, Rect::new(area.x, y, 1, 1), ">", symbols)?;
-        }
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        };
         let indent = 2 + 2 * u16::from((section.level() - 1).min(3));
         let row = Rect::new(area.x + indent, y, area.width - indent, 1);
         let text = ellipsize_end(&sanitize_text(section.title()), row.width)?;
-        render_projected_line(buffer, row, &text, symbols)?;
+        render_styled_line(buffer, row, &text, style, symbols)?;
     }
     render_projected_line(
         buffer,
@@ -410,27 +449,38 @@ fn render_help(
     let title = Rect::new(area.x, area.y, area.width, 1);
     let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
     let body_height = area.height - 2;
-    let full = usize::from(body_height) >= FULL_HELP.len() + usize::from(book);
-    let line_count = if full {
-        FULL_HELP.len() + usize::from(book)
-    } else {
-        COMPACT_HELP.len() + usize::from(book)
+    let full = area.width >= 46 && usize::from(body_height) >= FULL_HELP.len() + usize::from(book);
+    let (lines, section_index, section_help) = match area.width {
+        _ if full => (FULL_HELP, BOOK_FULL_HELP_INDEX, BOOK_FULL_HELP),
+        44.. => (COMPACT_HELP, 0, BOOK_COMPACT_HELP),
+        24.. => (SHORT_HELP, 0, "[ ]  prev/next section"),
+        _ => (NARROW_HELP, 0, "[/] sections"),
     };
 
     let help_title = match (book, area.width) {
+        (false, 16) => "TUT keyboard",
         (false, _) => HELP_TITLE,
         (true, 29..) => "TUT keyboard help  t sections",
         (true, _) => "Help  t sections",
     };
     render_projected_line(frame.buffer_mut(), title, help_title, symbols)?;
-    for relative_y in 0..line_count.min(usize::from(body_height)) {
-        let line = help_line(full, book, relative_y)
-            .expect("help line indexes remain within the selected copy");
-        let y = area.y + 1 + u16::try_from(relative_y).expect("help rows fit the terminal height");
-        render_projected_line(
+    let (before, after) = lines.split_at(section_index);
+    let guide = before
+        .iter()
+        .copied()
+        .chain(book.then_some(section_help))
+        .chain(after.iter().copied());
+    for (line, y) in guide.zip(area.y + 1..footer.y) {
+        let style = if full && !line.starts_with(' ') {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        render_styled_line(
             frame.buffer_mut(),
             Rect::new(area.x, y, area.width, 1),
             line,
+            style,
             symbols,
         )?;
     }
@@ -443,22 +493,6 @@ fn render_help(
         },
     );
     render_projected_line(frame.buffer_mut(), footer, footer_text, symbols)
-}
-
-fn help_line(full: bool, book: bool, index: usize) -> Option<&'static str> {
-    if !full {
-        if book && index == 0 {
-            return Some(BOOK_COMPACT_HELP);
-        }
-        return COMPACT_HELP
-            .get(index.saturating_sub(usize::from(book)))
-            .copied();
-    }
-    if book && index == BOOK_FULL_HELP_INDEX {
-        return Some(BOOK_FULL_HELP);
-    }
-    let index = index.saturating_sub(usize::from(book && index > BOOK_FULL_HELP_INDEX));
-    FULL_HELP.get(index).copied()
 }
 
 fn render_body(
@@ -658,7 +692,9 @@ fn style_for(highlight: Highlight, heading_level: Option<u8>) -> Style {
             .add_modifier(Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED),
     };
     match heading_level {
-        Some(1) => style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        Some(1) if highlight == Highlight::None => {
+            style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        }
         Some(2..=6) => style.add_modifier(Modifier::BOLD),
         _ => style,
     }
@@ -668,6 +704,16 @@ fn render_projected_line(
     buffer: &mut Buffer,
     area: Rect,
     text: &str,
+    symbols: &mut FrameSymbolMeter,
+) -> Result<(), TutError> {
+    render_styled_line(buffer, area, text, Style::default(), symbols)
+}
+
+fn render_styled_line(
+    buffer: &mut Buffer,
+    area: Rect,
+    text: &str,
+    style: Style,
     symbols: &mut FrameSymbolMeter,
 ) -> Result<(), TutError> {
     let Some(content_width) = ContentWidth::new(area.width) else {
@@ -696,7 +742,7 @@ fn render_projected_line(
             area.y,
             span.standalone_text(&row),
             &span,
-            Style::default(),
+            style,
             symbols,
         )?;
         column = DisplayColumn::new(column.get() + u32::from(width));
@@ -856,6 +902,7 @@ fn book_status_text(
         .map_err(|_| TutError::Allocation("book status text"))?;
     write!(prefix, "{}%", state.progress.min(100))
         .expect("reserved String formatting is infallible");
+    let progress_len = prefix.len();
     if book.section_total != 0 {
         match book.section_ordinal {
             Some(ordinal) => write!(prefix, "  section {ordinal}/{}", book.section_total),
@@ -864,14 +911,33 @@ fn book_status_text(
         .expect("reserved String formatting is infallible");
     }
 
+    let search_reserve = match state.status {
+        SearchStatus::Draft { .. } => {
+            let mut line = compose_status(String::new(), state.status, None, width)?;
+            let remaining = usize::from(width.saturating_sub(display_width(&line)));
+            if remaining >= prefix.len() + 2 {
+                line.try_reserve_exact(remaining)
+                    .map_err(|_| TutError::Allocation("book search position"))?;
+                write!(line, "{prefix:>remaining$}")
+                    .expect("reserved String formatting is infallible");
+            }
+            return Ok(line);
+        }
+        SearchStatus::Committed { .. } => {
+            // Allow two spaces, the slash, an ellipsis, and one double-width glyph.
+            let reserve = (width / 3).max(6);
+            if prefix.len() + usize::from(reserve) > usize::from(width) {
+                prefix.truncate(progress_len);
+                return compose_status(prefix, state.status, state.activity, width);
+            }
+            reserve
+        }
+        SearchStatus::None => 0,
+    };
     if book.section_total != 0
         && let Some(title) = book.section_title
     {
         let title = sanitize_text(title);
-        let search_reserve = match state.status {
-            SearchStatus::None => 0,
-            SearchStatus::Committed { .. } | SearchStatus::Draft { .. } => width / 3,
-        };
         let title_budget = width
             .saturating_sub(display_width(&prefix))
             .saturating_sub(2)
@@ -1290,11 +1356,15 @@ mod tests {
 
         assert_eq!(
             view_footer_for(SearchStatus::None, true, 80),
-            "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches"
+            "q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages"
         );
         assert_eq!(
             view_footer_for(committed, true, 40),
-            "Esc clear n/N [/] sections q quit F1"
+            "Esc clear n/N t list [ ] q quit F1"
+        );
+        assert_eq!(
+            view_footer_for(SearchStatus::None, true, 16),
+            "q quit F1 t list"
         );
         assert_eq!(
             view_footer_for(draft, true, 40),
@@ -1434,8 +1504,36 @@ mod tests {
         assert!(!row_text(&buffer, 2).contains("91/2178"));
         assert_eq!(
             row_text(&buffer, 3),
-            "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches"
+            "          q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages"
         );
+    }
+
+    #[test]
+    fn pending_book_footer_uses_the_reading_width_and_search_mode() {
+        let mut pending = PendingState {
+            filename: "book.epub",
+            path: "/tmp/book.epub",
+            book: Some(BookState {
+                title: Some("Book"),
+                creator: None,
+                section_title: Some("First"),
+                section_ordinal: Some(1),
+                section_total: 4,
+                heading_ranges: &[],
+            }),
+            body_width: 36,
+            status: SearchStatus::None,
+            repeat: None,
+        };
+        let screen = draw_state(&ViewState::Pending(PendingState { ..pending }), 40, 4);
+        assert_eq!(row_text(&screen, 3), "  q quit F1 help / search t sections");
+        pending.status = SearchStatus::Draft {
+            draft: "t",
+            limit_hit: false,
+        };
+        let screen = draw_state(&ViewState::Pending(pending), 40, 4);
+        assert_eq!(row_text(&screen, 2), "  /t");
+        assert_eq!(row_text(&screen, 3), "  Esc cancel  Enter F1");
     }
 
     #[test]
@@ -1699,6 +1797,55 @@ mod tests {
     }
 
     #[test]
+    fn complete_help_lines_fit_each_width_tier() {
+        assert!(NARROW_HELP.iter().all(|line| display_width(line) <= 16));
+        assert!(SHORT_HELP.iter().all(|line| display_width(line) <= 24));
+        assert!(COMPACT_HELP.iter().all(|line| display_width(line) <= 44));
+        assert!(FULL_HELP.iter().all(|line| display_width(line) <= 46));
+        assert!(display_width(BOOK_COMPACT_HELP) <= 44);
+        assert!(display_width(BOOK_FULL_HELP) <= 46);
+    }
+
+    #[test]
+    fn help_uses_complete_short_commands_even_in_tall_narrow_windows() {
+        let help = ViewState::Help {
+            q_closes: false,
+            book: true,
+        };
+        let narrow = draw_state(&help, 16, 24);
+        assert_eq!(row_text(&narrow, 1), "[/] sections");
+        assert_eq!(row_text(&narrow, 2), "1-9 + j/k repeat");
+        assert_eq!(row_text(&narrow, 3), "/ search");
+        assert_eq!(row_text(&narrow, 23), "Esc/F1 close");
+
+        let medium = draw_state(&help, 24, 10);
+        assert_eq!(row_text(&medium, 1), "[ ]  prev/next section");
+        assert_eq!(row_text(&medium, 4), "n/N  next/prev match");
+        let short = draw_state(&help, 40, 12);
+        assert_eq!(row_text(&short, 9), "Esc  clear search");
+        assert_eq!(row_text(&draw_state(&help, 46, 24), 1), "Navigation");
+    }
+
+    #[test]
+    fn section_selection_reverses_only_the_title_and_keeps_the_pointer() {
+        let sections = [
+            BookSection::new("First".to_owned(), 1, SourceOffset::ZERO).unwrap(),
+            BookSection::new("第二章".to_owned(), 2, SourceOffset::new(10)).unwrap(),
+        ];
+        let state = ViewState::Sections {
+            sections: &sections,
+            selected: 1,
+        };
+        let screen = draw_state(&state, 16, 4);
+        assert_eq!(screen.cell((0, 2)).unwrap().symbol(), ">");
+        assert_eq!(screen.cell((2, 1)).unwrap().modifier, Modifier::empty());
+        assert_eq!(screen.cell((3, 2)).unwrap().modifier, Modifier::empty());
+        assert_eq!(screen.cell((4, 2)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(screen.cell((8, 2)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(screen.cell((10, 2)).unwrap().modifier, Modifier::empty());
+    }
+
+    #[test]
     fn sections_keep_the_selection_visible_across_resize() {
         assert_copy_tiers(SECTIONS_FOOTER);
         let sections = [
@@ -1794,6 +1941,45 @@ mod tests {
         let current = buffer.cell((2, 1)).unwrap();
         assert!(current.modifier.contains(Modifier::REVERSED));
         assert!(current.modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn next_match_moves_the_underline_between_hits_in_one_heading() {
+        fn settled_frame(app: &mut crate::app::App) -> Buffer {
+            for _ in 0..32 {
+                let _ = app.view_state().unwrap();
+                if !app.has_background_work() {
+                    return draw(app, 16, 4);
+                }
+                app.advance_background().unwrap();
+            }
+            panic!("heading highlights did not settle");
+        }
+
+        let text = "船与船";
+        let heading =
+            BookHeading::new(1, SourceOffset::ZERO, SourceOffset::from_usize(text.len())).unwrap();
+        let book = BookStructure::new(None, None, vec![], vec![heading]);
+        let document = Document::from_book_text(Path::new("test.epub"), text.to_owned(), book);
+        let mut app = crate::app::App::new(document);
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        prepare_frame(&mut app);
+        app.update(Action::BeginSearch).unwrap();
+        app.update(Action::SearchInsert('船')).unwrap();
+        app.update(Action::SearchCommit).unwrap();
+        let first = settled_frame(&mut app);
+        let selected = Modifier::BOLD | Modifier::UNDERLINED | Modifier::REVERSED;
+        assert_eq!(first.cell((5, 1)).unwrap().modifier, selected);
+        assert_eq!(first.cell((9, 1)).unwrap().modifier, Modifier::REVERSED);
+
+        app.update(Action::NextMatch).unwrap();
+        let next = settled_frame(&mut app);
+        assert_eq!(next.cell((5, 1)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(next.cell((9, 1)).unwrap().modifier, selected);
+        assert_eq!(
+            next.cell((7, 1)).unwrap().modifier,
+            Modifier::BOLD | Modifier::UNDERLINED
+        );
     }
 
     #[test]
@@ -1940,6 +2126,47 @@ mod tests {
         assert!(row_text(&draw(&mut app, 48, 4), 2).ends_with("— searching"));
         app.advance_background().unwrap();
         assert!(row_text(&draw(&mut app, 48, 4), 2).ends_with("— no matches"));
+    }
+
+    #[test]
+    fn book_search_reserves_space_for_the_query_before_position_details() {
+        let mut state = RenderState {
+            filename: "book.epub",
+            path: "/tmp/book.epub",
+            book: Some(BookState {
+                title: None,
+                creator: None,
+                section_title: Some("Last chapter"),
+                section_ordinal: Some(4096),
+                section_total: 4096,
+                heading_ranges: &[],
+            }),
+            body_width: 16,
+            rows: RenderRowsView::empty(),
+            progress: 100,
+            current_line: None,
+            total_lines: None,
+            status: SearchStatus::Draft {
+                draft: "southbound and northbound渡船",
+                limit_hit: false,
+            },
+            activity: None,
+            boundary: None,
+            repeat: None,
+        };
+
+        assert_eq!(status_text(&state, 16).unwrap(), "/…northbound渡船");
+        assert_eq!(status_text(&state, 20).unwrap(), "/…and northbound渡船");
+        let wide = status_text(&state, 80).unwrap();
+        assert!(wide.starts_with("/southbound and northbound渡船"));
+        assert!(wide.ends_with("100%  section 4096/4096"));
+        assert_eq!(display_width(&wide), 80);
+        state.status = SearchStatus::Committed {
+            query: "渡船",
+            searching: false,
+            no_matches: false,
+        };
+        assert_eq!(status_text(&state, 16).unwrap(), "100%  /渡船");
     }
 
     #[test]

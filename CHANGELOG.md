@@ -12,13 +12,23 @@ tag does not describe the present program or its compatibility.
 
 - Press `t` in an EPUB to browse sections by title. Enter jumps to the
   selected section. Esc returns to your place without clearing the search.
+  The selected title appears in reverse video next to the `>` pointer.
 
 ### Fixed
 
+- F1 help uses shorter commands in narrow windows so the descriptions
+  fit without cutting off words.
+- EPUB keyboard hints align with the reading column and show `t` when
+  the book has sections. During search entry, `t` remains ordinary text.
+- EPUB search drafts keep the latest text visible in narrow windows.
+  In a first-level heading, the underline follows the current match.
+- Resizing an EPUB during search entry finishes laying out the current
+  section without losing the draft or leaving a stale progress message.
 - After an EPUB search jump, the status line and section keys now follow
   the match even when the top of the screen shows the previous section.
-- When a fullwidth comma (`，`) would wrap onto a new line, TUT moves the
-  preceding character with it if both fit.
+- Soft wrapping keeps common Chinese opening and closing punctuation
+  with adjacent text when it fits. Ordinary spaces take precedence over
+  nonbreaking spaces when choosing a line break.
 
 ## 0.0.6 - pending release
 
