@@ -5880,6 +5880,31 @@ mod tests {
     }
 
     #[test]
+    fn chinese_search_highlight_survives_comma_wrap_and_resize() {
+        let text = "一二三四五六七八九十".repeat(4) + "，继续阅读。";
+        let mut app = reader(&text, 80, 24);
+        commit(&mut app, "十，继");
+        let selected = app.current_match().unwrap();
+        let expected = [
+            ("十".to_owned(), Highlight::Current),
+            ("，".to_owned(), Highlight::Current),
+            ("继".to_owned(), Highlight::Current),
+            ("续".to_owned(), Highlight::None),
+        ];
+        assert_eq!(
+            highlighted_row(&app.render_state().unwrap(), 1)[..4],
+            expected
+        );
+        app.update(Action::Resize(Geometry::new(40, 10))).unwrap();
+        settle(&mut app);
+        assert_eq!(app.current_match(), Some(selected));
+        assert_eq!(
+            highlighted_row(&app.render_state().unwrap(), 2)[..4],
+            expected
+        );
+    }
+
+    #[test]
     fn render_state_borrows_rows_and_marks_all_matches() {
         let mut app = reader("cat cat", 16, 4);
         commit(&mut app, "cat");

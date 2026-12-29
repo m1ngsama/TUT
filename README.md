@@ -169,6 +169,7 @@ from search input closes only with Esc or `F1`.
 | EPUB linear spine | Source content across all linear-spine chapters is limited to 128 MiB combined |
 | EPUB projected text | The UTF-8 text produced from an EPUB is limited to 32 MiB |
 | Layout | Automatic soft wrap; EPUB reading columns are centered and capped at 80 cells |
+| Chinese punctuation | Soft wrapping keeps a fullwidth comma (`，`) with the preceding character when both fit |
 | Line endings | LF, CRLF, and CR are recognized |
 | Tabs | Expanded to four-column tab stops |
 | Control sequences | Displayed inertly; ANSI styling is not interpreted |

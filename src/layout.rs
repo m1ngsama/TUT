@@ -60,6 +60,14 @@ impl DisplayColumn {
     const fn plus(self, other: Self) -> Self {
         Self(self.0 + other.0)
     }
+
+    fn minus(self, other: Self) -> Self {
+        Self(
+            self.0
+                .checked_sub(other.0)
+                .expect("soft-wrap suffix widths remain nonnegative"),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -730,6 +738,7 @@ where
     rows: usize,
     column: DisplayColumn,
     soft_wrap: Option<SoftWrap<S::Checkpoint>>,
+    before_last_text: Option<SoftWrap<S::Checkpoint>>,
     sink: S,
 }
 
@@ -768,6 +777,7 @@ where
             rows: 0,
             column: DisplayColumn::ZERO,
             soft_wrap: None,
+            before_last_text: None,
             sink,
         })
     }
@@ -821,14 +831,25 @@ where
                 }
                 self.column = DisplayColumn::ZERO;
                 self.soft_wrap = None;
+                self.before_last_text = None;
                 continue;
             }
 
+            let fullwidth_comma = atom.source_text.starts_with('，');
             loop {
                 let projected = atom
                     .project(self.column, self.key.width)
                     .expect("only line feeds have no projection");
                 if projected.fits_after(self.column, self.key.width) {
+                    if !fullwidth_comma {
+                        self.before_last_text = (atom.kind() == DisplayAtomKind::Text
+                            && !atom.is_unicode_whitespace())
+                        .then(|| SoftWrap {
+                            source_end: source.start(),
+                            checkpoint: self.sink.checkpoint(),
+                            column_after: self.column,
+                        });
+                    }
                     self.column = self.column.plus(projected.width());
                     self.sink.push(projected)?;
                     if atom.is_unicode_whitespace() {
@@ -843,7 +864,14 @@ where
                     break;
                 }
 
-                if let Some(saved) = self.soft_wrap.take() {
+                let wrap = self.soft_wrap.take().or_else(|| {
+                    self.before_last_text.take().filter(|saved| {
+                        fullwidth_comma
+                            && projected
+                                .fits_after(self.column.minus(saved.column_after), self.key.width)
+                    })
+                });
+                if let Some(saved) = wrap {
                     let boundary = VisualRowBoundary {
                         end: saved.source_end,
                         next: Some(saved.source_end),
@@ -859,12 +887,10 @@ where
                         };
                         return Ok(self.finish(extent));
                     }
-                    self.column = DisplayColumn::new(
-                        self.column
-                            .get()
-                            .checked_sub(saved.column_after.get())
-                            .expect("soft-wrap suffix widths remain nonnegative"),
-                    );
+                    self.column = self.column.minus(saved.column_after);
+                    if let Some(last) = &mut self.before_last_text {
+                        last.column_after = last.column_after.minus(saved.column_after);
+                    }
                 } else {
                     let boundary = VisualRowBoundary {
                         end: source.start(),
@@ -1479,6 +1505,54 @@ mod tests {
         assert_eq!(projected(&mut fixture, &layout, 0)[3].0, " ");
         assert!(projected(&mut fixture, &layout, 2).is_empty());
         assert!(projected(&mut fixture, &layout, 4).is_empty());
+    }
+
+    #[test]
+    fn fullwidth_comma_moves_with_the_preceding_grapheme_across_pages_and_reflow() {
+        let (mut fixture, wide) = case("甲乙丙丁，戊", 8, 1);
+        let (page, rows, _) =
+            project_incrementally(&mut fixture, &wide, SourceOffset::ZERO, 1, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲乙丙"]);
+        assert_eq!(page.next, Some(SourceOffset::from_usize("甲乙丙".len())));
+        let (_, rows, _) = project_incrementally(&mut fixture, &wide, page.next.unwrap(), 1, 1, 1);
+        assert_eq!(rows.text_rows(), ["丁，戊"]);
+
+        let narrow = fixture.layout(4, 4);
+        fixture.cache.reset_metrics();
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &narrow, SourceOffset::ZERO, 4, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲乙", "丙", "丁，", "戊"]);
+        assert_eq!(rows.atoms[3].source.start(), page.end);
+        assert_eq!(fixture.cache.metrics().grapheme_emissions(), 6);
+    }
+
+    #[test]
+    fn fullwidth_comma_respects_whitespace_and_grapheme_boundaries() {
+        let (mut fixture, layout) = case(" 甲乙，\n中e\u{301}，", 5, 5);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 5, 1, 1);
+        assert_eq!(rows.text_rows(), [" ", "甲", "乙，", "中e\u{301}，"]);
+    }
+
+    #[test]
+    fn consecutive_fullwidth_commas_stay_with_their_base_when_the_group_fits() {
+        let (mut fixture, layout) = case("甲乙，，\n一二e\u{301}，", 6, 4);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 4, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲", "乙，，", "一二", "e\u{301}，"]);
+    }
+
+    #[test]
+    fn fullwidth_comma_keeps_explicit_breaks_and_allows_narrow_rows() {
+        let (mut fixture, layout) = case("甲乙\r\n，丙，", 4, 3);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &layout, SourceOffset::ZERO, 3, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲乙", "，", "丙，"]);
+
+        let narrow = fixture.layout(2, 5);
+        let (_, rows, _) =
+            project_incrementally(&mut fixture, &narrow, SourceOffset::ZERO, 5, 1, 1);
+        assert_eq!(rows.text_rows(), ["甲", "乙", "，", "丙", "，"]);
     }
 
     #[test]
