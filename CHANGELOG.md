@@ -8,43 +8,17 @@ tag does not describe the present program or its compatibility.
 
 ## Unreleased
 
-### Added
+## 0.1.0 - 2026-12-29
 
-- Run `tut --resume FILE` to save your place on normal exit and return to
-  it next time. TUT skips saved positions for standard input and whenever
-  you omit `--resume`.
-- Set a session mark with `ma` and return with `'a`. Use any lowercase
-  letter from a to z. Marks follow the text when the window changes size.
-- Press `t` in an EPUB to browse sections by title. Enter jumps to the
-  selected section. Esc returns to your place without clearing the search.
-  The selected title appears in reverse video next to the `>` pointer.
+### Changed
 
-### Fixed
-
-- TUT rejects a session log that points to the positions file, even
-  without `--resume`.
-- Closing an idle window no longer overwrites progress from another
-  window when you first open a file with `--resume`.
-- After returning to a session mark or resuming in the middle of a section,
-  press `[` to jump to the previous section.
-- Resizing the terminal and changing it back keeps your place in a long
-  line. Near the end of a book, scrolling up from a section heading now
-  moves by the requested number of rows.
-- F1 help uses shorter commands in narrow windows so the descriptions
-  fit without cutting off words.
-- EPUB keyboard hints align with the reading column and show `t` when
-  the book has sections. During search entry, `t` remains ordinary text.
-- EPUB search drafts keep the latest text visible in narrow windows.
-  In a first-level heading, the underline follows the current match.
-- Resizing an EPUB during search entry finishes laying out the current
-  section without losing the draft or leaving a stale progress message.
-- After an EPUB search jump, the status line and section keys now follow
-  the match even when the top of the screen shows the previous section.
-- Soft wrapping keeps common Chinese opening and closing punctuation
-  with adjacent text when it fits. Ordinary spaces take precedence over
-  nonbreaking spaces when choosing a line break.
-
-## 0.0.6 - pending release
+- TUT now treats files with the `.epub` extension as books regardless of case.
+  To read plain UTF-8 text with that extension, use `tut - < file.epub`.
+- Rust callers that match every variant of `tut::LoadError` or `tut::TutError`
+  must handle the new EPUB loading errors and
+  `TutError::TerminalFrameSymbolBudgetExceeded`, respectively.
+- TUT now handles Unix terminal input, raw mode, and screen updates directly.
+- Security audits run on pull requests, pushes to `main`, and manual requests.
 
 ### Added
 
@@ -52,37 +26,51 @@ tag does not describe the present program or its compatibility.
   TUT displays the main reading order in a centered column up to 80 cells
   wide. It preserves headings, lists, tables, preformatted text, and image
   descriptions.
-- Press `[` or `]` to move between sections. TUT uses the book's navigation
-  entries when available and falls back to XHTML headings.
-
-### Changed
-
-- TUT now treats files with the `.epub` extension as books regardless of case.
-  To read plain UTF-8 text with that extension, use `tut - < file.epub`.
-- TUT now handles Unix terminal input, raw mode, and screen updates directly.
-- Security audits now run for pull requests, main-branch pushes, or explicit
-  manual requests instead of on a recurring schedule.
+- Press `t` to browse sections by title, Enter to jump, or Esc to return
+  without clearing the search. Press `[` or `]` to move between sections.
+  TUT uses the book's navigation entries when available and falls back to
+  XHTML headings.
+- Set a session mark with `ma` and return with `'a`. Use any lowercase
+  letter from a to z. Marks follow the text when the window changes size.
+- Run `tut --resume FILE` to save your place on normal exit and return to
+  it next time. TUT skips saved positions for standard input and whenever
+  you omit `--resume`. Closing an idle window preserves progress saved by
+  another window.
 
 ### Fixed
 
+- Soft wrapping keeps common Chinese opening and closing punctuation
+  with adjacent text when it fits. Ordinary spaces take precedence over
+  nonbreaking spaces when choosing a line break.
+- Resizing the terminal and changing it back keeps your place in a long
+  line. Near the end of a book, scrolling up from a section heading now
+  moves by the requested number of rows.
+- After a search jump, the status line and section keys follow the match
+  even when the top of the screen shows the previous section. After a
+  jump to a mark or a saved passage, `[` goes to the previous section.
+- EPUB search drafts keep the latest text visible in narrow windows and
+  survive a resize. The underline follows the current match in headings.
+- F1 help adapts to narrow windows. EPUB keyboard hints align with the
+  reading column and show `t` when the book has sections.
 - Pressing the terminal's suspend key now restores the terminal before TUT
   stops. TUT redraws the screen when you resume it.
-- Heap-backed terminal cell symbols now share the 64 MiB terminal-buffer
-  accounting budget and over-budget frames are rejected before publication.
-- Repeated public `tut::run` calls now recover from a closed terminal input when
-  the process binds a different terminal, without leaking signal registrations
-  or losing the original EOF result.
-- CSI-u and Kitty keyboard events now preserve shifted and Caps-Lock ASCII
-  letters, distinguish physical command modifiers, and retain numeric prefixes
+- Heap-backed terminal cell symbols now share the 64 MiB terminal buffer
+  budget. TUT rejects frames that exceed the budget before displaying them.
+- Repeated calls to `tut::run` can read from a new terminal after the old
+  one closes. A hangup on Linux no longer turns EOF into a cleanup error.
+- CSI-u and Kitty keyboard events now preserve shifted and Caps Lock ASCII
+  letters, distinguish command modifiers, and retain numeric prefixes
   across separately reported modifier presses.
 - TUT ignores cursor and mouse reports with zero coordinates without
   overflowing during input parsing.
-- Session-log input-alias checks now re-resolve semantic path aliases before
-  opening and verify the opened file again before logging begins, rejecting
-  replacements already visible at either check.
+- TUT checks the session log path before opening it and checks the open
+  file again before writing. Keep logs separate from the input, standard
+  streams, and the positions file, even without `--resume`.
 
 ### Security
 
+- The lockfile now selects `rustix` 1.1.6, which fixes
+  [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html).
 - EPUB support uses `zip` 9.7.3. Earlier development builds used 8.6.0,
   affected by RUSTSEC-2026-0367, 0368, 0429, 0546 and 0548.
 
