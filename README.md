@@ -181,11 +181,19 @@ from search input closes only with Esc or `F1`.
 Windows is not supported. Other Unix systems may work, but are not currently
 covered by the terminal and signal test matrix.
 
-EPUB XHTML is projected to paragraphs, lists, table cells, preformatted text,
-captions, and useful image alternative text before terminal layout. EPUB 2 NCX
-and EPUB 3 navigation documents provide section movement; XHTML headings are
-the fallback. Books open at their first projected heading, while `g` reveals
-front matter. The reader follows only the linear spine and does not render CSS,
+TUT recognizes the `.epub` extension regardless of case.
+To read a plain UTF-8 file with that extension, use `tut - < file.epub`.
+TUT extracts paragraphs, lists, table cells, preformatted text, captions, and
+useful image descriptions from the book's XHTML.
+
+Books open at their first heading. Press `g` to see any earlier text.
+The `[` and `]` keys follow the EPUB 2 NCX or EPUB 3 navigation document.
+TUT uses XHTML headings only if it finds no usable navigation entries.
+If the book omits chapters from its navigation, use `/` to search for a
+chapter title. After a search jump, the status line shows the section at
+the top of the screen, which can precede the highlighted match.
+
+The reader follows only the linear spine and does not render CSS,
 bitmap images, fixed-layout pages, fonts, DRM-protected content, link activation,
 or a table-of-contents browser.
 

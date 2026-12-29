@@ -8,33 +8,29 @@ tag does not describe the present program or its compatibility.
 
 ## Unreleased
 
+## 0.0.6 - pending release
+
 ### Added
 
-- Bounded EPUB 2 and EPUB 3 reading through a semantic UTF-8 projection of the
-  linear spine, including paragraphs, lists, tables, preformatted text, and
-  image alternative text.
-- EPUB book chrome, an 80-cell centered reading column, heading hierarchy, and
-  bounded section navigation from EPUB 2 NCX, EPUB 3 nav, or XHTML headings.
+- Open a DRM-free, reflowable EPUB 2 or EPUB 3 book with `tut book.epub`.
+  TUT displays the main reading order in a centered column up to 80 cells
+  wide. It preserves headings, lists, tables, preformatted text, and image
+  descriptions.
+- Press `[` or `]` to move between sections. TUT uses the book's navigation
+  entries when available and falls back to XHTML headings.
 
 ### Changed
 
-- Replaced Crossterm and its maintenance fork with a small in-tree Unix
-  terminal adapter limited to TUT's input, raw-mode, and ANSI rendering needs.
+- TUT now treats files with the `.epub` extension as books regardless of case.
+  To read plain UTF-8 text with that extension, use `tut - < file.epub`.
+- TUT now handles Unix terminal input, raw mode, and screen updates directly.
 - Security audits now run for pull requests, main-branch pushes, or explicit
   manual requests instead of on a recurring schedule.
 
 ### Fixed
 
-- Keyboard suspension now preserves terminal-generated signals in raw input
-  mode, so the configured suspend character restores the terminal before the
-  process stops and redraws it after continuation.
-- EPUB archives are read with `zip` 9.7.3 instead of 8.6.0, which is affected
-  by RUSTSEC-2026-0367, 0368, 0429, 0546 and 0548.
-
-## 0.0.6 - 2026-08-13
-
-### Fixed
-
+- Pressing the terminal's suspend key now restores the terminal before TUT
+  stops. TUT redraws the screen when you resume it.
 - Heap-backed terminal cell symbols now share the 64 MiB terminal-buffer
   accounting budget and over-budget frames are rejected before publication.
 - Repeated public `tut::run` calls now recover from a closed terminal input when
@@ -43,13 +39,16 @@ tag does not describe the present program or its compatibility.
 - CSI-u and Kitty keyboard events now preserve shifted and Caps-Lock ASCII
   letters, distinguish physical command modifiers, and retain numeric prefixes
   across separately reported modifier presses.
-- Zero-valued cursor and mouse coordinates from terminal event reports now
-  clamp to the origin instead of overflowing during parsing.
+- TUT ignores cursor and mouse reports with zero coordinates without
+  overflowing during input parsing.
 - Session-log input-alias checks now re-resolve semantic path aliases before
   opening and verify the opened file again before logging begins, rejecting
   replacements already visible at either check.
 
-See the [v0.0.6 release notes][v0.0.6] for the complete release description.
+### Security
+
+- EPUB support uses `zip` 9.7.3. Earlier development builds used 8.6.0,
+  affected by RUSTSEC-2026-0367, 0368, 0429, 0546 and 0548.
 
 ## 0.0.5 - 2026-08-11
 
@@ -115,7 +114,6 @@ See the [v0.0.3 release notes][v0.0.3] for the complete release description.
 
 See the [v0.0.2 release notes][v0.0.2] for the complete release description.
 
-[v0.0.6]: https://github.com/m1ngsama/TUT/releases/tag/v0.0.6
 [v0.0.5]: https://github.com/m1ngsama/TUT/releases/tag/v0.0.5
 [v0.0.4]: https://github.com/m1ngsama/TUT/releases/tag/v0.0.4
 [v0.0.3]: https://github.com/m1ngsama/TUT/releases/tag/v0.0.3
