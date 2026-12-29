@@ -14,7 +14,7 @@ use crate::{
         RenderProjectionKind, RenderRow, RenderRowsView, RenderSpan, RenderState, RepeatStatus,
         SearchStatus, ViewActivity, ViewState, ViewportBoundary,
     },
-    document::BookHeading,
+    document::{BookHeading, BookSection},
     error::{TutError, sanitize_text},
     layout::{ContentWidth, DisplayAtoms, DisplayColumn},
     tui::FrameSymbolMeter,
@@ -218,6 +218,20 @@ const FULL_HELP: &[&str] = &[
 const BOOK_COMPACT_HELP: &str = "[/] sections           previous / next";
 const BOOK_FULL_HELP: &str = "  [/]                  previous / next section";
 const BOOK_FULL_HELP_INDEX: usize = 10;
+const SECTIONS_FOOTER: &[CopyTier] = &[
+    CopyTier {
+        min_columns: 60,
+        text: "j/k move  PgUp/PgDn page  g/G ends  Enter jump  Esc back",
+    },
+    CopyTier {
+        min_columns: 30,
+        text: "j/k move  Enter jump  Esc back",
+    },
+    CopyTier {
+        min_columns: 16,
+        text: "j/k  Enter  Esc",
+    },
+];
 
 pub(super) fn render(
     frame: &mut Frame<'_>,
@@ -239,6 +253,9 @@ pub(super) fn render(
         ViewState::Reader(state) => render_reader(frame, state, symbols),
         ViewState::Pending(state) => render_pending(frame, state, symbols),
         ViewState::Help { q_closes, book } => render_help(frame, *q_closes, *book, symbols),
+        ViewState::Sections { sections, selected } => {
+            render_sections(frame, sections, *selected, symbols)
+        }
     }
 }
 
@@ -337,6 +354,52 @@ fn view_footer_for(status: SearchStatus<'_>, sections: bool, columns: u16) -> &'
     }
 }
 
+fn render_sections(
+    frame: &mut Frame<'_>,
+    sections: &[BookSection],
+    selected: usize,
+    symbols: &mut FrameSymbolMeter,
+) -> Result<(), TutError> {
+    let area = frame.area();
+    let buffer = frame.buffer_mut();
+    let header = Rect::new(area.x, area.y, area.width, 1);
+    let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+    let mut title = String::new();
+    title
+        .try_reserve_exact(32)
+        .map_err(|_| TutError::Allocation("section list title"))?;
+    write!(title, "{}/{}", selected + 1, sections.len())
+        .expect("reserved String formatting is infallible");
+    let label = if title.len() + "Sections  ".len() <= usize::from(area.width) {
+        "Sections  "
+    } else {
+        "Sec  "
+    };
+    title.insert_str(0, label);
+    render_projected_line(buffer, header, &title, symbols)?;
+
+    let visible = usize::from(area.height - 2);
+    let first = selected
+        .saturating_sub(visible / 2)
+        .min(sections.len().saturating_sub(visible));
+    for (index, y) in (first..sections.len()).zip(area.y + 1..footer.y) {
+        let section = &sections[index];
+        if index == selected {
+            render_projected_line(buffer, Rect::new(area.x, y, 1, 1), ">", symbols)?;
+        }
+        let indent = 2 + 2 * u16::from((section.level() - 1).min(3));
+        let row = Rect::new(area.x + indent, y, area.width - indent, 1);
+        let text = ellipsize_end(&sanitize_text(section.title()), row.width)?;
+        render_projected_line(buffer, row, &text, symbols)?;
+    }
+    render_projected_line(
+        buffer,
+        footer,
+        pick_copy(area.width, SECTIONS_FOOTER),
+        symbols,
+    )
+}
+
 fn render_help(
     frame: &mut Frame<'_>,
     q_closes: bool,
@@ -354,7 +417,12 @@ fn render_help(
         COMPACT_HELP.len() + usize::from(book)
     };
 
-    render_projected_line(frame.buffer_mut(), title, HELP_TITLE, symbols)?;
+    let help_title = match (book, area.width) {
+        (false, _) => HELP_TITLE,
+        (true, 29..) => "TUT keyboard help  t sections",
+        (true, _) => "Help  t sections",
+    };
+    render_projected_line(frame.buffer_mut(), title, help_title, symbols)?;
     for relative_y in 0..line_count.min(usize::from(body_height)) {
         let line = help_line(full, book, relative_y)
             .expect("help line indexes remain within the selected copy");
@@ -1628,6 +1696,56 @@ mod tests {
         );
         assert!(row_text(&compact, 1).starts_with("[/] sections"));
         assert!(row_text(&compact, 2).starts_with("1-9 + j/k"));
+    }
+
+    #[test]
+    fn sections_keep_the_selection_visible_across_resize() {
+        assert_copy_tiers(SECTIONS_FOOTER);
+        let sections = [
+            BookSection::new("First".to_owned(), 1, SourceOffset::ZERO).unwrap(),
+            BookSection::new("Part".to_owned(), 1, SourceOffset::new(10)).unwrap(),
+            BookSection::new("Last".to_owned(), 2, SourceOffset::new(20)).unwrap(),
+        ];
+        let state = ViewState::Sections {
+            sections: &sections,
+            selected: 2,
+        };
+        let narrow = draw_state(&state, 16, 4);
+        assert_eq!(row_text(&narrow, 0), "Sections  3/3");
+        assert_eq!(row_text(&narrow, 1), "  Part");
+        assert_eq!(row_text(&narrow, 2), ">   Last");
+        assert_eq!(row_text(&narrow, 3), "j/k  Enter  Esc");
+
+        let wide = draw_state(&state, 80, 24);
+        assert_eq!(row_text(&wide, 1), "  First");
+        assert_eq!(row_text(&wide, 3), ">   Last");
+        assert!(row_text(&wide, 23).contains("Enter jump"));
+    }
+
+    #[test]
+    fn section_titles_escape_controls_and_clip_at_grapheme_boundaries() {
+        let sections = [
+            BookSection::new("A\x1bB".to_owned(), 1, SourceOffset::ZERO).unwrap(),
+            BookSection::new("第一章第二章第三章".to_owned(), 1, SourceOffset::new(1)).unwrap(),
+        ];
+        let state = ViewState::Sections {
+            sections: &sections,
+            selected: 0,
+        };
+        let screen = draw_state(&state, 16, 4);
+        assert_eq!(row_text(&screen, 1), "> A\\x1bB");
+        assert_eq!(screen.cell((12, 2)).unwrap().symbol(), "章");
+        assert_eq!(screen.cell((14, 2)).unwrap().symbol(), "…");
+    }
+
+    #[test]
+    fn book_help_exposes_the_section_list_key_at_minimum_width() {
+        let help = ViewState::Help {
+            q_closes: true,
+            book: true,
+        };
+        assert!(row_text(&draw_state(&help, 16, 4), 0).contains("t sections"));
+        assert!(row_text(&draw_state(&help, 80, 24), 0).contains("t sections"));
     }
 
     #[test]

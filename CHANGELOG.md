@@ -8,6 +8,11 @@ tag does not describe the present program or its compatibility.
 
 ## Unreleased
 
+### Added
+
+- Press `t` in an EPUB to browse sections by title. Enter jumps to the
+  selected section. Esc returns to your place without clearing the search.
+
 ### Fixed
 
 - After an EPUB search jump, the status line and section keys now follow

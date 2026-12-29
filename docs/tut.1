@@ -45,8 +45,9 @@ Books initially open at the first projected heading;
 .B g
 also exposes earlier front matter.
 The reading column is centered and limited to 80 terminal cells.
-CSS layout, bitmap images, fixed-layout pages, fonts, protected content, link
-activation, and a table-of-contents browser are not rendered.
+TUT does not render CSS layout, bitmap images, fixed-layout pages, fonts,
+or protected content.
+Links in the text are inactive.
 .PP
 When
 .I FILE
@@ -135,6 +136,14 @@ Move to the end of the document.
 .TP
 .BR [ ", " ]
 Move to the previous or next EPUB section.
+.TP
+.B t
+List up to 4096 EPUB sections in reading order when available.
+Use j and k or the arrow keys to move, PageDown and PageUp to page, and
+g or G to reach the first or last entry.
+Enter jumps to the selected section.
+Esc or t returns to the previous position.
+The search query stays active.
 .SS Search
 Searches find literal, case-sensitive, non-overlapping UTF-8 substrings.
 Match navigation wraps at the ends of the document.

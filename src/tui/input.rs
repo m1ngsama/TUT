@@ -186,6 +186,13 @@ pub(super) fn map_event(
     match mode {
         Mode::Content(ContentMode::Reading) => map_reading_key(key, repeat_active),
         Mode::Content(ContentMode::SearchInput { .. }) => map_search_key(key),
+        Mode::Sections { .. } => match (key.code, key.modifiers, key.kind) {
+            (KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Press) => Some(Action::OpenSection),
+            (KeyCode::Esc | KeyCode::Char('t'), KeyModifiers::NONE, KeyEventKind::Press) => {
+                Some(Action::DismissSections)
+            }
+            _ => map_reading_key(key, false),
+        },
         Mode::Help { return_to } => map_help_key(return_to, key),
     }
 }
@@ -206,6 +213,9 @@ fn map_reading_key(key: KeyEvent, repeat_active: bool) -> Option<Action> {
         }
         (KeyCode::Char('['), KeyModifiers::NONE) => Some(Action::PreviousSection),
         (KeyCode::Char(']'), KeyModifiers::NONE) => Some(Action::NextSection),
+        (KeyCode::Char('t'), KeyModifiers::NONE) if key.kind == KeyEventKind::Press => {
+            Some(Action::ShowSections)
+        }
         (KeyCode::Char('/'), KeyModifiers::NONE) => Some(Action::BeginSearch),
         (KeyCode::Char('n'), KeyModifiers::NONE) => Some(Action::NextMatch),
         (KeyCode::Char('N'), KeyModifiers::SHIFT) => Some(Action::PreviousMatch),
@@ -482,6 +492,33 @@ mod tests {
         assert_eq!(
             map(true, key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             Some(Action::Interrupt)
+        );
+    }
+
+    #[test]
+    fn section_list_key_is_text_while_editing_search() {
+        let t = key(KeyCode::Char('t'), KeyModifiers::NONE);
+        assert_eq!(
+            map_event(&reading_mode(), false, t),
+            Some(Action::ShowSections)
+        );
+        let search = Mode::Content(ContentMode::SearchInput {
+            draft: String::new(),
+            limit_hit: false,
+        });
+        assert_eq!(
+            map_event(&search, false, t),
+            Some(Action::SearchInsert('t'))
+        );
+        let list = Mode::Sections { selected: 0 };
+        assert_eq!(map_event(&list, false, t), Some(Action::DismissSections));
+        assert_eq!(
+            map_event(&list, false, key(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(Action::DismissSections)
+        );
+        assert_eq!(
+            map_event(&list, false, key(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(Action::OpenSection)
         );
     }
 
