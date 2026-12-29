@@ -15,6 +15,8 @@ tag does not describe the present program or its compatibility.
 
 ### Fixed
 
+- EPUB search drafts keep the latest text visible in narrow windows.
+  In a first-level heading, the underline follows the current match.
 - Resizing an EPUB during search entry finishes laying out the current
   section without losing the draft or leaving a stale progress message.
 - After an EPUB search jump, the status line and section keys now follow

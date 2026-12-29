@@ -171,6 +171,11 @@ bytes. `n` and `N` wrap around the document. Up does nothing when the draft is
 nonempty, and TUT does not maintain a multi-entry search history. Help opened
 from search input closes only with Esc or `F1`.
 
+In an EPUB, the search draft starts at the left edge of the reading column.
+Long drafts show the most recent text. Progress and section details appear
+on the right when space allows. Matches use reverse video. The current
+match also has an underline and bold text, even inside a heading.
+
 ## Input contract and limits
 
 | Property | Current behavior |

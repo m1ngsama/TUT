@@ -658,7 +658,9 @@ fn style_for(highlight: Highlight, heading_level: Option<u8>) -> Style {
             .add_modifier(Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED),
     };
     match heading_level {
-        Some(1) => style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        Some(1) if highlight == Highlight::None => {
+            style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        }
         Some(2..=6) => style.add_modifier(Modifier::BOLD),
         _ => style,
     }
@@ -856,6 +858,7 @@ fn book_status_text(
         .map_err(|_| TutError::Allocation("book status text"))?;
     write!(prefix, "{}%", state.progress.min(100))
         .expect("reserved String formatting is infallible");
+    let progress_len = prefix.len();
     if book.section_total != 0 {
         match book.section_ordinal {
             Some(ordinal) => write!(prefix, "  section {ordinal}/{}", book.section_total),
@@ -864,14 +867,33 @@ fn book_status_text(
         .expect("reserved String formatting is infallible");
     }
 
+    let search_reserve = match state.status {
+        SearchStatus::Draft { .. } => {
+            let mut line = compose_status(String::new(), state.status, None, width)?;
+            let remaining = usize::from(width.saturating_sub(display_width(&line)));
+            if remaining >= prefix.len() + 2 {
+                line.try_reserve_exact(remaining)
+                    .map_err(|_| TutError::Allocation("book search position"))?;
+                write!(line, "{prefix:>remaining$}")
+                    .expect("reserved String formatting is infallible");
+            }
+            return Ok(line);
+        }
+        SearchStatus::Committed { .. } => {
+            // Allow two spaces, the slash, an ellipsis, and one double-width glyph.
+            let reserve = (width / 3).max(6);
+            if prefix.len() + usize::from(reserve) > usize::from(width) {
+                prefix.truncate(progress_len);
+                return compose_status(prefix, state.status, state.activity, width);
+            }
+            reserve
+        }
+        SearchStatus::None => 0,
+    };
     if book.section_total != 0
         && let Some(title) = book.section_title
     {
         let title = sanitize_text(title);
-        let search_reserve = match state.status {
-            SearchStatus::None => 0,
-            SearchStatus::Committed { .. } | SearchStatus::Draft { .. } => width / 3,
-        };
         let title_budget = width
             .saturating_sub(display_width(&prefix))
             .saturating_sub(2)
@@ -1797,6 +1819,45 @@ mod tests {
     }
 
     #[test]
+    fn next_match_moves_the_underline_between_hits_in_one_heading() {
+        fn settled_frame(app: &mut crate::app::App) -> Buffer {
+            for _ in 0..32 {
+                let _ = app.view_state().unwrap();
+                if !app.has_background_work() {
+                    return draw(app, 16, 4);
+                }
+                app.advance_background().unwrap();
+            }
+            panic!("heading highlights did not settle");
+        }
+
+        let text = "船与船";
+        let heading =
+            BookHeading::new(1, SourceOffset::ZERO, SourceOffset::from_usize(text.len())).unwrap();
+        let book = BookStructure::new(None, None, vec![], vec![heading]);
+        let document = Document::from_book_text(Path::new("test.epub"), text.to_owned(), book);
+        let mut app = crate::app::App::new(document);
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        prepare_frame(&mut app);
+        app.update(Action::BeginSearch).unwrap();
+        app.update(Action::SearchInsert('船')).unwrap();
+        app.update(Action::SearchCommit).unwrap();
+        let first = settled_frame(&mut app);
+        let selected = Modifier::BOLD | Modifier::UNDERLINED | Modifier::REVERSED;
+        assert_eq!(first.cell((5, 1)).unwrap().modifier, selected);
+        assert_eq!(first.cell((9, 1)).unwrap().modifier, Modifier::REVERSED);
+
+        app.update(Action::NextMatch).unwrap();
+        let next = settled_frame(&mut app);
+        assert_eq!(next.cell((5, 1)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(next.cell((9, 1)).unwrap().modifier, selected);
+        assert_eq!(
+            next.cell((7, 1)).unwrap().modifier,
+            Modifier::BOLD | Modifier::UNDERLINED
+        );
+    }
+
+    #[test]
     fn toc_targets_and_heading_ranges_remain_independent_during_styled_rendering() {
         let section_target = SourceOffset::from_usize(10);
         let headings = vec![
@@ -1940,6 +2001,47 @@ mod tests {
         assert!(row_text(&draw(&mut app, 48, 4), 2).ends_with("— searching"));
         app.advance_background().unwrap();
         assert!(row_text(&draw(&mut app, 48, 4), 2).ends_with("— no matches"));
+    }
+
+    #[test]
+    fn book_search_reserves_space_for_the_query_before_position_details() {
+        let mut state = RenderState {
+            filename: "book.epub",
+            path: "/tmp/book.epub",
+            book: Some(BookState {
+                title: None,
+                creator: None,
+                section_title: Some("Last chapter"),
+                section_ordinal: Some(4096),
+                section_total: 4096,
+                heading_ranges: &[],
+            }),
+            body_width: 16,
+            rows: RenderRowsView::empty(),
+            progress: 100,
+            current_line: None,
+            total_lines: None,
+            status: SearchStatus::Draft {
+                draft: "southbound and northbound渡船",
+                limit_hit: false,
+            },
+            activity: None,
+            boundary: None,
+            repeat: None,
+        };
+
+        assert_eq!(status_text(&state, 16).unwrap(), "/…northbound渡船");
+        assert_eq!(status_text(&state, 20).unwrap(), "/…and northbound渡船");
+        let wide = status_text(&state, 80).unwrap();
+        assert!(wide.starts_with("/southbound and northbound渡船"));
+        assert!(wide.ends_with("100%  section 4096/4096"));
+        assert_eq!(display_width(&wide), 80);
+        state.status = SearchStatus::Committed {
+            query: "渡船",
+            searching: false,
+            no_matches: false,
+        };
+        assert_eq!(status_text(&state, 16).unwrap(), "100%  /渡船");
     }
 
     #[test]
