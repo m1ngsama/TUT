@@ -112,6 +112,9 @@ fn run_open(command: OpenCommand, resume: bool) -> Result<RunResult, TutError> {
             let start = initial.unwrap_or_else(|| app.document().preferred_start().get());
             Some((positions, start))
         } else {
+            if let Some(log) = observer.pending_path() {
+                positions::check_log_path(log, None).map_err(position_error)?;
+            }
             None
         };
         Ok((app, positions))

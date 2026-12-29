@@ -21,6 +21,8 @@ tag does not describe the present program or its compatibility.
 
 ### Fixed
 
+- TUT rejects a session log that points to the positions file, even
+  without `--resume`.
 - Closing an idle window no longer overwrites progress from another
   window when you first open a file with `--resume`.
 - After returning to a session mark or resuming in the middle of a section,

@@ -322,6 +322,10 @@ impl ActiveObserver {
         if metadata.mode() & 0o077 != 0 {
             return Err(LogError::InsecurePermissions(path));
         }
+        crate::positions::check_open_log(&path, &metadata).map_err(|source| LogError::Inspect {
+            path: path.clone(),
+            source,
+        })?;
         Ok(Self {
             file,
             path,

@@ -1701,6 +1701,70 @@ mod pty {
     }
 
     #[test]
+    fn session_log_cannot_overwrite_saved_positions_without_resume() {
+        let home = tempdir().unwrap();
+        let input = save_passage(home.path());
+        let saved = home.path().join("tut/positions");
+        let before = std::fs::read(&saved).unwrap();
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(home.path().join("tut"), &alias).unwrap();
+        let log = alias.join("positions");
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::Path(&input),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(1));
+        assert!(String::from_utf8_lossy(&pty.stderr_output).contains("reading positions"));
+        assert_eq!(std::fs::read(saved).unwrap(), before);
+        pty.assert_restored();
+    }
+
+    #[test]
+    fn session_log_cannot_append_through_a_link_to_saved_positions() {
+        let home = tempdir().unwrap();
+        let input = save_passage(home.path());
+        let saved = home.path().join("tut/positions");
+        let before = std::fs::read(&saved).unwrap();
+        let log = home.path().join("output.log");
+        std::fs::hard_link(&saved, &log).unwrap();
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::Path(&input),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(1));
+        assert!(String::from_utf8_lossy(&pty.stderr_output).contains("reading positions"));
+        assert_eq!(std::fs::read(saved).unwrap(), before);
+        pty.assert_restored();
+    }
+
+    #[test]
+    fn unrelated_log_named_positions_does_not_create_a_state_directory() {
+        let home = tempdir().unwrap();
+        let log = home.path().join("positions");
+        let mut pty = position_reader(
+            home.path(),
+            TestInput::StandardInput(b"OPENING\n"),
+            80,
+            &["--log-file", log.to_str().unwrap()],
+        )
+        .unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        quit_reader(pty);
+        assert!(
+            std::fs::read_to_string(log)
+                .unwrap()
+                .contains("outcome=normal")
+        );
+        assert!(!home.path().join("tut").exists());
+    }
+
+    #[test]
     fn session_logs_are_private_typed_and_cli_configuration_wins() {
         let directory = tempdir().unwrap();
         let input = directory.path().join("private-title.txt");
