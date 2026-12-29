@@ -1412,7 +1412,7 @@ mod pty {
         sequence.extend_from_slice(b"\x1b[201~");
         assert_eq!(sequence.len(), 64 * 1024);
         pty.write_command_with_timeout(&sequence).unwrap();
-        pty.master.write_all(b"q").unwrap();
+        pty.write_command_with_timeout(b"q").unwrap();
 
         assert_eq!(pty.wait().unwrap().code(), Some(0));
         assert!(pty.stderr_output.is_empty());
