@@ -10,9 +10,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     app::{
-        BookState, Highlight, MIN_TERMINAL_COLUMNS, MIN_TERMINAL_ROWS, MatchCursor, PendingState,
-        RenderProjectionKind, RenderRow, RenderRowsView, RenderSpan, RenderState, RepeatStatus,
-        SearchStatus, ViewActivity, ViewState, ViewportBoundary,
+        BookState, Highlight, MIN_TERMINAL_COLUMNS, MIN_TERMINAL_ROWS, MarkCommand, MarkStatus,
+        MatchCursor, PendingState, RenderProjectionKind, RenderRow, RenderRowsView, RenderSpan,
+        RenderState, RepeatStatus, SearchStatus, ViewActivity, ViewState, ViewportBoundary,
     },
     document::{BookHeading, BookSection},
     error::{TutError, sanitize_text},
@@ -190,6 +190,7 @@ const NARROW_HELP: &[&str] = &[
     "g/G start/end",
     "^D/^U half page",
     "Esc clear search",
+    "ma set  'a jump",
     "q quit reader",
     "Ctrl-C interrupt",
 ];
@@ -202,6 +203,7 @@ const SHORT_HELP: &[&str] = &[
     "g/G  start/end",
     "Ctrl-D/U  half page",
     "Esc  clear search",
+    "ma set  'a jump  a-z",
     "q    quit reader",
     "Ctrl-C  interrupt",
 ];
@@ -214,6 +216,7 @@ const COMPACT_HELP: &[&str] = &[
     "g/G or Home/End       document ends",
     "Ctrl-D/Ctrl-U         move by half page",
     "Esc                   cancel or clear search",
+    "ma / 'a               set / jump to mark a-z",
     "q quits reader        Ctrl-C interrupts",
 ];
 const FULL_HELP: &[&str] = &[
@@ -235,9 +238,9 @@ const FULL_HELP: &[&str] = &[
     "  Esc                  cancel or clear search",
     "  n / N                next / previous match",
     "General",
+    "  ma / 'a              set / jump to mark a-z",
     "  F1                   open / close help",
-    "  q                    quit from reader mode",
-    "  Ctrl-C               interrupt",
+    "  q  quit reader       Ctrl-C  interrupt",
 ];
 const BOOK_COMPACT_HELP: &str = "[/] sections           previous / next";
 const BOOK_FULL_HELP: &str = "  [/]                  previous / next section";
@@ -305,6 +308,15 @@ fn render_reader(
         state.book.map_or(&[], |book| book.heading_ranges),
         symbols,
     )?;
+    if matches!(
+        state.activity,
+        Some(ViewActivity::Mark(MarkStatus::Prompt(_)))
+    ) {
+        let prompt = Style::default().add_modifier(Modifier::BOLD);
+        render_styled_line(frame.buffer_mut(), status, &status_text, prompt, symbols)?;
+        let row = Rect::new(content.x, content.bottom() - 1, content.width, 1);
+        return render_projected_line(frame.buffer_mut(), row, "Esc cancel", symbols);
+    }
     render_projected_line(frame.buffer_mut(), status, &status_text, symbols)?;
     render_footer(
         frame.buffer_mut(),
@@ -864,6 +876,26 @@ fn book_header_text(
 }
 
 fn status_text(state: &RenderState<'_>, width: u16) -> Result<String, TutError> {
+    if let Some(ViewActivity::Mark(status)) = state.activity {
+        let mut message = String::new();
+        message
+            .try_reserve_exact(16)
+            .map_err(|_| TutError::Allocation("mark status"))?;
+        match status {
+            MarkStatus::Prompt(MarkCommand::Save) => message.push_str("Set mark [a-z]"),
+            MarkStatus::Prompt(MarkCommand::Jump) => message.push_str("Go to mark [a-z]"),
+            MarkStatus::Saved(letter) => {
+                message.push_str("Saved mark ");
+                message.push(letter);
+            }
+            MarkStatus::Missing(letter) => {
+                message.push_str("No mark ");
+                message.push(letter);
+            }
+            MarkStatus::NotReady => message.push_str("Page not ready"),
+        }
+        return Ok(message);
+    }
     if let Some(repeat) = state.repeat {
         return repeat_status_text(repeat);
     }
@@ -1058,9 +1090,10 @@ fn compose_status(
         ),
     };
     let notice = search_notice.or_else(|| {
-        activity.map(|activity| match activity {
-            ViewActivity::PreparingView => StatusNotice::PreparingView,
-            ViewActivity::GoingToEnd => StatusNotice::GoingToEnd,
+        activity.and_then(|activity| match activity {
+            ViewActivity::PreparingView => Some(StatusNotice::PreparingView),
+            ViewActivity::GoingToEnd => Some(StatusNotice::GoingToEnd),
+            ViewActivity::Mark(_) => None,
         })
     });
 
@@ -1766,6 +1799,26 @@ mod tests {
         assert!(row_text(&compact, 1).starts_with("1-9 + j/k"));
         assert!(row_text(&compact, 2).starts_with("/ search"));
         assert_eq!(row_text(&compact, 3), "Esc/q/F1 close");
+    }
+
+    #[test]
+    fn mark_prompts_fit_the_smallest_reader_and_cancel_cleanly() {
+        let mut app = app_from_text(Path::new("notes.txt"), "body".to_owned());
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        let original = draw(&mut app, 16, 4);
+        app.update(Action::RepeatDigit(3)).unwrap();
+        app.update(Action::BeginMark(MarkCommand::Jump)).unwrap();
+        let prompt = draw(&mut app, 16, 4);
+        assert_eq!(row_text(&prompt, 2), "Go to mark [a-z]");
+        assert_eq!(prompt.cell((0, 2)).unwrap().modifier, Modifier::BOLD);
+        assert_eq!(row_text(&prompt, 3), "Esc cancel");
+        app.update(Action::CancelMark).unwrap();
+        assert_eq!(draw(&mut app, 16, 4), original);
+        app.update(Action::BeginMark(MarkCommand::Jump)).unwrap();
+        app.update(Action::MarkLetter('x')).unwrap();
+        assert_eq!(row_text(&draw(&mut app, 16, 4), 2), "No mark x");
+        app.update(Action::SearchCancel).unwrap();
+        assert_eq!(draw(&mut app, 16, 4), original);
     }
 
     #[test]

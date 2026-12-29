@@ -92,13 +92,28 @@ pub(super) enum Mode {
     Content(ContentMode),
     Help { return_to: ContentMode },
     Sections { selected: usize },
+    Mark(MarkCommand),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MarkCommand {
+    Save,
+    Jump,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MarkStatus {
+    Prompt(MarkCommand),
+    Saved(char),
+    Missing(char),
+    NotReady,
 }
 
 impl Mode {
     const fn content(&self) -> &ContentMode {
         match self {
             Self::Content(content) | Self::Help { return_to: content } => content,
-            Self::Sections { .. } => &ContentMode::Reading,
+            Self::Sections { .. } | Self::Mark(_) => &ContentMode::Reading,
         }
     }
 
@@ -130,6 +145,9 @@ pub(super) enum Action {
     ShowSections,
     OpenSection,
     DismissSections,
+    BeginMark(MarkCommand),
+    MarkLetter(char),
+    CancelMark,
     BeginSearch,
     SearchInsert(char),
     SearchBackspace,
@@ -202,6 +220,7 @@ impl RepeatStatus {
 pub(super) enum ViewActivity {
     PreparingView,
     GoingToEnd,
+    Mark(MarkStatus),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -829,6 +848,8 @@ pub(super) struct App {
     queued_rows: i64,
     search_turn: bool,
     repeat: Option<RepeatStatus>,
+    marks: [Option<SourceOffset>; 26],
+    mark_status: Option<MarkStatus>,
     #[cfg(test)]
     fail_search_recall_reserve: bool,
     #[cfg(test)]
@@ -1072,6 +1093,8 @@ impl App {
             queued_rows: 0,
             search_turn: true,
             repeat: None,
+            marks: [None; 26],
+            mark_status: None,
             #[cfg(test)]
             fail_search_recall_reserve: false,
             #[cfg(test)]
@@ -1281,7 +1304,19 @@ impl App {
     }
 
     pub(super) fn frame_ready(&self) -> bool {
-        !matches!(self.mode, Mode::Content(_)) || self.reader_frame_ready()
+        matches!(self.mode, Mode::Help { .. } | Mode::Sections { .. }) || self.reader_frame_ready()
+    }
+
+    fn reading_position(&self) -> Option<SourceOffset> {
+        if self.viewport_request.is_some() || !self.geometry.is_usable() {
+            return None;
+        }
+        let top = self.current_render_cache()?.viewport.first_visible_start;
+        Some(
+            self.section_focus
+                .or(self.focused_book_match)
+                .unwrap_or(top),
+        )
     }
 
     fn cancel_render_scan(&mut self) -> bool {
@@ -1386,6 +1421,12 @@ impl App {
     }
 
     const fn view_activity(&self) -> Option<ViewActivity> {
+        if let Mode::Mark(command) = self.mode {
+            return Some(ViewActivity::Mark(MarkStatus::Prompt(command)));
+        }
+        if let Some(status) = self.mark_status {
+            return Some(ViewActivity::Mark(status));
+        }
         match self.viewport_request {
             Some(ViewportRequest::End) => Some(ViewActivity::GoingToEnd),
             Some(
@@ -1405,7 +1446,10 @@ impl App {
             }
             return Ok(());
         };
-        if !matches!(self.mode, Mode::Content(ContentMode::Reading)) {
+        if !matches!(
+            self.mode,
+            Mode::Content(ContentMode::Reading) | Mode::Mark(_)
+        ) {
             if let Some(search) = &mut self.search {
                 search.invalidate_highlights();
             }
@@ -1814,9 +1858,16 @@ impl App {
         let editing = matches!(self.mode, Mode::Content(ContentMode::SearchInput { .. }));
         let content = matches!(self.mode, Mode::Content(_));
         let helping = self.mode.is_help();
+        let dismissed_mark = self.mark_status.take().is_some();
         let changed = match action {
             Action::Resize(geometry) => self.resize(geometry),
             _ if matches!(self.mode, Mode::Sections { .. }) => self.update_sections(action),
+            Action::BeginMark(command) if reading => {
+                self.cancel_repeat();
+                self.mode = Mode::Mark(command);
+                true
+            }
+            _ if matches!(self.mode, Mode::Mark(_)) => self.finish_mark(action),
             Action::RepeatDigit(digit) if reading => self.insert_repeat_digit(digit),
             Action::RepeatBackspace if reading => self.backspace_repeat(),
             Action::RepeatCancel if reading => self.cancel_repeat(),
@@ -1850,7 +1901,7 @@ impl App {
             _ => false,
         };
 
-        Ok(if changed {
+        Ok(if changed || dismissed_mark {
             Outcome::Changed
         } else {
             Outcome::Unchanged
@@ -1939,6 +1990,34 @@ impl App {
         self.move_rows(downward, amount) || consumed
     }
 
+    fn finish_mark(&mut self, action: Action) -> bool {
+        let Mode::Mark(command) = self.mode else {
+            return false;
+        };
+        self.mode = Mode::Content(ContentMode::Reading);
+        let Action::MarkLetter(letter @ 'a'..='z') = action else {
+            return true;
+        };
+        let slot = usize::from(letter as u8 - b'a');
+        self.mark_status = match command {
+            MarkCommand::Save => match self.reading_position() {
+                Some(position) => {
+                    self.marks[slot] = Some(position);
+                    Some(MarkStatus::Saved(letter))
+                }
+                None => Some(MarkStatus::NotReady),
+            },
+            MarkCommand::Jump => match self.marks[slot] {
+                Some(target) => {
+                    self.schedule_position_jump(target);
+                    None
+                }
+                None => Some(MarkStatus::Missing(letter)),
+            },
+        };
+        true
+    }
+
     fn show_sections(&mut self) -> bool {
         let canceled = self.cancel_repeat();
         let Some(book) = self
@@ -1975,7 +2054,7 @@ impl App {
                 let target = sections[*selected].target();
                 self.mode = Mode::Content(ContentMode::Reading);
                 if action == Action::OpenSection {
-                    self.schedule_section_jump(target);
+                    self.schedule_position_jump(target);
                 }
                 return true;
             }
@@ -2014,7 +2093,7 @@ impl App {
         if target == origin {
             return consumed;
         }
-        self.schedule_section_jump(target) || consumed
+        self.schedule_position_jump(target) || consumed
     }
 
     fn resize(&mut self, geometry: Geometry) -> bool {
@@ -2036,6 +2115,9 @@ impl App {
 
         if !geometry.is_usable() {
             self.cancel_repeat();
+            if matches!(self.mode, Mode::Mark(_)) {
+                self.mode = Mode::Content(ContentMode::Reading);
+            }
             if self.follow_end && self.viewport_request.is_none() {
                 self.viewport_request = Some(ViewportRequest::End);
                 self.follow_end = false;
@@ -2365,7 +2447,8 @@ impl App {
         changed
     }
 
-    fn schedule_section_jump(&mut self, target: SourceOffset) -> bool {
+    // Sections and saved positions both pin the row containing the target to the top.
+    fn schedule_position_jump(&mut self, target: SourceOffset) -> bool {
         let request = ViewportRequest::Section { target };
         let canceled_search = self.cancel_search_motion();
         let canceled_render = self.cancel_render_scan();
@@ -3131,6 +3214,77 @@ mod tests {
             ),
             targets,
         )
+    }
+
+    fn mark(app: &mut App, command: MarkCommand, letter: char) {
+        app.update(Action::BeginMark(command)).unwrap();
+        app.update(Action::MarkLetter(letter)).unwrap();
+        settle(app);
+    }
+
+    #[test]
+    fn marks_relocate_wrapped_rows_and_survive_a_round_trip_resize() {
+        let mut app = reader("零一二三四五六七八九甲乙丙丁戊己庚辛壬癸", 16, 4);
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        mark(&mut app, MarkCommand::Save, 'z');
+        app.update(Action::DocumentStart).unwrap();
+        app.update(Action::Resize(Geometry::new(24, 4))).unwrap();
+        settle(&mut app);
+        mark(&mut app, MarkCommand::Jump, 'z');
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "零一二三四五六七八九甲乙"
+        );
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "八九甲乙丙丁戊己"
+        );
+    }
+
+    #[test]
+    fn marks_retain_the_selected_book_passage_without_replacing_the_search() {
+        let (mut app, offsets) = book_reader(80, 10);
+        commit(&mut app, "second target");
+        assert!(app.anchor < offsets.section_targets[1]);
+        let selected = app.current_match();
+        mark(&mut app, MarkCommand::Save, 'a');
+        app.update(Action::NextSection).unwrap();
+        settle(&mut app);
+        mark(&mut app, MarkCommand::Save, 'b');
+        mark(&mut app, MarkCommand::Jump, 'a');
+        assert_eq!(app.current_match(), selected);
+        let frame = app.render_state().unwrap();
+        assert_eq!(frame.book.unwrap().section_ordinal, Some(2));
+        assert_eq!(frame.rows.get(0).unwrap().text, "second target");
+        mark(&mut app, MarkCommand::Jump, 'b');
+        assert_eq!(app.anchor, offsets.section_targets[2]);
+        mark(&mut app, MarkCommand::Save, 'a');
+        app.update(Action::DocumentStart).unwrap();
+        mark(&mut app, MarkCommand::Jump, 'a');
+        assert_eq!(app.anchor, offsets.section_targets[2]);
+    }
+
+    #[test]
+    fn a_pending_move_cannot_replace_a_mark() {
+        let mut app = reader("first\nsecond\nlast", 16, 4);
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        mark(&mut app, MarkCommand::Save, 'a');
+        app.update(Action::DocumentEnd).unwrap();
+        app.update(Action::BeginMark(MarkCommand::Save)).unwrap();
+        app.update(Action::MarkLetter('a')).unwrap();
+        assert_eq!(
+            app.view_activity(),
+            Some(ViewActivity::Mark(MarkStatus::NotReady))
+        );
+        mark(&mut app, MarkCommand::Jump, 'a');
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "second"
+        );
     }
 
     #[test]

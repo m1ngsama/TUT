@@ -128,6 +128,7 @@ windows and shows the full guide when both the width and height allow.
 | `G`, End | End of document |
 | `[`, `]` | Previous or next EPUB section |
 | `t` | Browse EPUB sections when the book has any |
+| `ma` / `'a` | Set mark a or jump to it. Use any lowercase letter from a to z |
 | `/` | Enter search |
 | `n`, `N` | Next or previous match |
 | `1`-`9999` before a relative motion | Repeat the motion |
@@ -141,6 +142,16 @@ windows and shows the full guide when both the width and height allow.
 Counts apply to line, page, half-page, EPUB-section, and match movement. A count
 starts with `1`-`9`; subsequent digits may include `0`. A digit that would raise
 the count above 9999 is rejected while the existing prefix is preserved.
+
+### Session marks
+
+Press `m` and a lowercase letter to mark the top row, then press `'` and the
+same letter to return. An EPUB section jump or search jump marks the
+destination even when earlier text is visible. TUT finds the row containing
+the mark at the current width and puts it at the top. The search stays active.
+
+Esc cancels the prompt. Reusing a letter replaces its mark. The 26 marks
+work with files and standard input and disappear when you quit.
 
 ### EPUB sections
 

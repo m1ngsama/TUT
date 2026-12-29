@@ -1170,6 +1170,33 @@ mod pty {
     }
 
     #[test]
+    fn session_mark_returns_to_a_saved_passage() {
+        let text = format!(
+            "OPENING\n{}MIDDLE\n{}CLOSING",
+            "x\n".repeat(30),
+            "y\n".repeat(30)
+        );
+        let mut pty = PtyChild::spawn_standard_input(text.as_bytes()).unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        pty.write_command(b"'a").unwrap();
+        pty.wait_for(b"No mark a").unwrap();
+        pty.write_command(b"31j").unwrap();
+        pty.wait_for(b"MIDDLE").unwrap();
+        pty.write_command(b"ma").unwrap();
+        pty.wait_for(b"Saved mark a").unwrap();
+
+        pty.write_command(b"G").unwrap();
+        pty.wait_for(b"CLOSING").unwrap();
+        let start = pty.output.len();
+        pty.write_command(b"'a").unwrap();
+        pty.wait_for_after(start, b"MIDDLE").unwrap();
+        pty.write_command(b"q").unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(0));
+        assert!(pty.stderr_output.is_empty());
+        assert_session_terminal_restored(&pty);
+    }
+
+    #[test]
     fn epub_linear_content_works_through_a_real_terminal() {
         let file = epub_fixture();
         let mut pty = PtyChild::spawn(file.path()).unwrap();
