@@ -201,6 +201,13 @@ impl Observer {
         Self { state }
     }
 
+    pub(super) fn pending_path(&self) -> Option<&Path> {
+        match &self.state {
+            State::Pending { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     pub(super) fn start(
         &mut self,
         input: InputKind,

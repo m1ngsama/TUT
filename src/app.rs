@@ -763,8 +763,17 @@ struct BackgroundSchedule {
 
 impl ViewportRequest {
     fn locator_height(self, viewport_height: BodyHeight) -> BodyHeight {
-        if matches!(self, Self::Section { .. }) {
-            BodyHeight::new(1).expect("section locators use one row")
+        // A pinned row near EOF can leave part of the viewport empty. Filling
+        // it on an upward step would move farther than the requested count.
+        if matches!(
+            self,
+            Self::Section { .. }
+                | Self::Move {
+                    delta: RowDelta::Backward(_),
+                    ..
+                }
+        ) {
+            BodyHeight::new(1).expect("one row is a valid height")
         } else {
             viewport_height
         }
@@ -833,6 +842,7 @@ pub(super) struct App {
     anchor: SourceOffset,
     anchor_is_row_start: bool,
     section_focus: Option<SourceOffset>,
+    reflow_target: Option<SourceOffset>,
     focused_book_match: Option<SourceOffset>,
     follow_end: bool,
     geometry: Geometry,
@@ -850,6 +860,7 @@ pub(super) struct App {
     repeat: Option<RepeatStatus>,
     marks: [Option<SourceOffset>; 26],
     mark_status: Option<MarkStatus>,
+    last_displayed: Option<SourceOffset>,
     #[cfg(test)]
     fail_search_recall_reserve: bool,
     #[cfg(test)]
@@ -1078,6 +1089,7 @@ impl App {
             anchor,
             anchor_is_row_start,
             section_focus: None,
+            reflow_target: None,
             focused_book_match: None,
             follow_end: false,
             geometry: Geometry::new(0, 0),
@@ -1095,6 +1107,7 @@ impl App {
             repeat: None,
             marks: [None; 26],
             mark_status: None,
+            last_displayed: None,
             #[cfg(test)]
             fail_search_recall_reserve: false,
             #[cfg(test)]
@@ -1307,6 +1320,36 @@ impl App {
         matches!(self.mode, Mode::Help { .. } | Mode::Sections { .. }) || self.reader_frame_ready()
     }
 
+    pub(super) fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub(super) fn resume_at(&mut self, offset: u64) -> Result<(), TutError> {
+        let target = SourceOffset::new(offset);
+        let mut reader = self.document.reader(&mut self.document_cache);
+        if !reader.is_char_boundary(target)? {
+            return Err(TutError::Io {
+                operation: "restore reading position",
+                source: std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid text offset"),
+            });
+        }
+        self.section_focus = Some(target);
+        self.schedule_position_jump(target);
+        Ok(())
+    }
+
+    pub(super) fn frame_displayed(&mut self) {
+        if matches!(self.mode, Mode::Content(ContentMode::Reading))
+            && let Some(target) = self.reading_position()
+        {
+            self.last_displayed = Some(target);
+        }
+    }
+
+    pub(super) fn last_displayed(&self) -> Option<u64> {
+        self.last_displayed.map(SourceOffset::get)
+    }
+
     fn reading_position(&self) -> Option<SourceOffset> {
         if self.viewport_request.is_some() || !self.geometry.is_usable() {
             return None;
@@ -1315,6 +1358,7 @@ impl App {
         Some(
             self.section_focus
                 .or(self.focused_book_match)
+                .or(self.reflow_target)
                 .unwrap_or(top),
         )
     }
@@ -1759,28 +1803,41 @@ impl App {
         self.cancel_render_scan();
         self.viewport_request = None;
         self.locator = None;
-        self.anchor = located.anchor;
+        let clamped_backwards = self.anchor_is_row_start
+            && located.anchor < previous_anchor
+            && matches!(
+                request,
+                ViewportRequest::Move {
+                    delta: RowDelta::Forward(_),
+                    ..
+                }
+            );
+        if !clamped_backwards {
+            self.anchor = located.anchor;
+        }
         self.anchor_is_row_start = true;
         match request {
             ViewportRequest::Section { target } => {
                 self.section_focus = Some(target);
+                self.reflow_target = None;
                 self.focused_book_match = None;
             }
             ViewportRequest::Search { target } => {
                 self.section_focus = None;
+                self.reflow_target = None;
                 self.focused_book_match = self.document.book().map(|_| target);
             }
-            ViewportRequest::Move { .. } if located.anchor == previous_anchor => {}
-            ViewportRequest::Reflow { .. } | ViewportRequest::Recenter { .. } => {}
+            ViewportRequest::Move { .. } if self.anchor == previous_anchor => {}
+            ViewportRequest::Reflow { target } => self.reflow_target = Some(target),
+            ViewportRequest::Recenter { .. } => {}
             ViewportRequest::Move { .. } | ViewportRequest::End => {
                 self.section_focus = None;
+                self.reflow_target = None;
                 self.focused_book_match = None;
             }
         }
-        self.follow_end = request.follows_end(located.at_end);
-        if request.is_move() {
-            self.start_queued_move();
-        }
+        self.follow_end = !clamped_backwards && request.follows_end(located.at_end);
+        self.start_queued_move();
         // Completing a request always changes the published foreground status, even when the
         // requested motion clamps to the existing anchor. The redraw clears that status.
         true
@@ -2144,6 +2201,8 @@ impl App {
                 Some(ViewportRequest::Recenter { target })
             } else if let Some(target) = self.section_focus {
                 Some(ViewportRequest::Section { target })
+            } else if let Some(target) = self.reflow_target {
+                Some(ViewportRequest::Reflow { target })
             } else if self.anchor == self.document.source_start() {
                 None
             } else if first_layout && self.document.book().is_some() {
@@ -2168,7 +2227,10 @@ impl App {
 
         let amount = i64::try_from(amount).expect("viewport row counts fit in i64");
         let delta = if downward { amount } else { -amount };
-        if self.viewport_request.is_some_and(ViewportRequest::is_move) {
+        if self.viewport_request.is_some_and(ViewportRequest::is_move)
+            || matches!(self.viewport_request, Some(ViewportRequest::Section { target })
+                if self.section_focus == Some(target))
+        {
             self.queued_rows = self.queued_rows.saturating_add(delta);
             return true;
         }
@@ -2184,6 +2246,7 @@ impl App {
         let source_start = self.document.source_start();
         let anchor_changed = self.anchor != source_start;
         let focus_changed = self.section_focus.take().is_some();
+        let reflow_changed = self.reflow_target.take().is_some();
         let match_changed = self.focused_book_match.take().is_some();
         let canceled_render = anchor_changed && self.cancel_render_scan();
         let canceled_viewport = self.cancel_viewport_request();
@@ -2193,6 +2256,7 @@ impl App {
             || canceled_search
             || anchor_changed
             || focus_changed
+            || reflow_changed
             || match_changed
             || self.follow_end
             || canceled_repeat;
@@ -2265,6 +2329,7 @@ impl App {
 
     fn begin_search(&mut self) -> bool {
         self.cancel_repeat();
+        self.queued_rows = 0;
         if !self
             .viewport_request
             .is_some_and(|request| request.is_reflow(self.section_focus))
@@ -2405,7 +2470,11 @@ impl App {
 
         let mut reader = self.document.reader(&mut self.search_cache);
         reader.validate()?;
-        self.search = SearchSession::new(&reader, draft, self.anchor)?;
+        let start = match self.viewport_request {
+            Some(ViewportRequest::Section { target }) => target,
+            _ => self.anchor,
+        };
+        self.search = SearchSession::new(&reader, draft, start)?;
         self.focused_book_match = None;
         self.follow_end = false;
         self.search_turn = true;
@@ -3214,6 +3283,137 @@ mod tests {
             ),
             targets,
         )
+    }
+
+    #[test]
+    fn a_restored_short_last_page_moves_one_row_at_a_time() {
+        let mut app = reader("1\n2\n3\n4\n5\n6\n7", 40, 8);
+        app.resume_at(12).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(12));
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(12));
+        app.update(Action::LineUp).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(10));
+        app.update(Action::LineUp).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(8));
+    }
+
+    #[test]
+    fn a_restored_short_page_handles_queued_steps() {
+        let mut app = reader("1\n2\n3\n4\n5\n6\n7", 40, 8);
+        app.resume_at(12).unwrap();
+        settle(&mut app);
+        app.update(Action::LineUp).unwrap();
+        app.update(Action::LineUp).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(8));
+    }
+
+    #[test]
+    fn a_queued_downward_step_never_moves_a_short_page_backwards() {
+        let mut app = reader("1\n2\n3\n4\n5\n6\n7", 40, 8);
+        app.resume_at(12).unwrap();
+        settle(&mut app);
+        app.update(Action::LineUp).unwrap();
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(10));
+    }
+
+    #[test]
+    fn a_scroll_during_resume_moves_from_the_saved_row() {
+        let mut app = app_from_text(Path::new("notes"), "one\ntwo\nthree\nfour".to_string());
+        app.resume_at(8).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 4))).unwrap();
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "four"
+        );
+    }
+
+    #[test]
+    fn a_search_submitted_during_resume_starts_at_the_saved_position() {
+        let mut app = app_from_text(Path::new("notes"), "x first\nx second\nx third".to_string());
+        app.resume_at(8).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 4))).unwrap();
+        commit(&mut app, "x");
+        assert_eq!(app.current_match().unwrap().start(), SourceOffset::new(8));
+    }
+
+    #[test]
+    fn a_round_trip_resize_keeps_the_original_reading_position() {
+        let mut app = reader("abcdefghijklmnopQRSTUVWXYZ0123456789", 16, 4);
+        app.update(Action::LineDown).unwrap();
+        settle(&mut app);
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(16));
+        app.update(Action::Resize(Geometry::new(24, 4))).unwrap();
+        settle(&mut app);
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(16));
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, SourceOffset::new(16));
+        app.update(Action::DocumentStart).unwrap();
+        settle(&mut app);
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(0));
+    }
+
+    #[test]
+    fn a_search_draft_cannot_discard_the_initial_resume_target() {
+        let mut app = app_from_text(Path::new("notes"), "first\nsecond\nthird".to_string());
+        app.resume_at(6).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 4))).unwrap();
+        app.update(Action::BeginSearch).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().rows.get(0).unwrap().text,
+            "second"
+        );
+        app.update(Action::SearchCancel).unwrap();
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(6));
+    }
+
+    #[test]
+    fn resume_rejects_bom_and_character_interiors_and_allows_the_final_empty_row() {
+        let document =
+            Document::from_text_at(Path::new("notes"), "甲\n".to_owned(), SourceOffset::new(3));
+        let mut app = App::new(document);
+        assert!(app.resume_at(1).is_err());
+        assert!(app.resume_at(4).is_err());
+        assert!(app.resume_at(8).is_err());
+        app.resume_at(7).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 4))).unwrap();
+        settle(&mut app);
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(7));
+    }
+
+    #[test]
+    fn overlays_and_unfinished_jumps_do_not_replace_the_last_displayed_position() {
+        let mut app = reader("first\nsecond\nthird", 40, 4);
+        app.frame_displayed();
+        app.update(Action::DocumentEnd).unwrap();
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(0));
+        app.update(Action::ShowHelp).unwrap();
+        settle(&mut app);
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(0));
+        app.update(Action::DismissHelp).unwrap();
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(13));
+        app.update(Action::Resize(Geometry::new(12, 3))).unwrap();
+        app.frame_displayed();
+        assert_eq!(app.last_displayed(), Some(13));
     }
 
     fn mark(app: &mut App, command: MarkCommand, letter: char) {

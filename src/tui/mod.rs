@@ -611,7 +611,9 @@ fn draw_frame<T: TerminalDriver, R: RuntimeRecorder>(
     #[cfg(test)]
     recorder.capacity_sample(app);
     check_control(signals)?;
-    result.map_err(Primary::Error)
+    result.map_err(Primary::Error)?;
+    app.frame_displayed();
+    Ok(())
 }
 
 fn advance_background<R: RuntimeRecorder>(
