@@ -15,6 +15,8 @@ tag does not describe the present program or its compatibility.
 
 ### Fixed
 
+- Resizing an EPUB during search entry finishes laying out the current
+  section without losing the draft or leaving a stale progress message.
 - After an EPUB search jump, the status line and section keys now follow
   the match even when the top of the screen shows the previous section.
 - When a fullwidth comma (`，`) would wrap onto a new line, TUT moves the

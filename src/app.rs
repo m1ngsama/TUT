@@ -793,8 +793,12 @@ impl ViewportRequest {
         }
     }
 
-    const fn is_reflow(self) -> bool {
-        matches!(self, Self::Reflow { .. } | Self::Recenter { .. })
+    fn is_reflow(self, section_focus: Option<SourceOffset>) -> bool {
+        match self {
+            Self::Reflow { .. } | Self::Recenter { .. } => true,
+            Self::Section { target } => section_focus == Some(target),
+            _ => false,
+        }
     }
 
     const fn is_move(self) -> bool {
@@ -1481,9 +1485,9 @@ impl App {
             return None;
         }
         let viewport_pending = self.geometry.is_usable()
-            && self
-                .viewport_request
-                .is_some_and(|request| self.mode.content_is_reading() || request.is_reflow());
+            && self.viewport_request.is_some_and(|request| {
+                self.mode.content_is_reading() || request.is_reflow(self.section_focus)
+            });
         if viewport_pending {
             let request = self
                 .viewport_request
@@ -2181,7 +2185,7 @@ impl App {
         self.cancel_repeat();
         if !self
             .viewport_request
-            .is_some_and(ViewportRequest::is_reflow)
+            .is_some_and(|request| request.is_reflow(self.section_focus))
         {
             self.cancel_viewport_request();
         }
@@ -3477,6 +3481,57 @@ mod tests {
         app.update(Action::LineDown).unwrap();
         settle(&mut app);
         assert_eq!(app.section_focus, None);
+    }
+
+    #[test]
+    fn section_reflow_finishes_while_editing_a_search_draft() {
+        let (mut app, _) = book_reader(80, 8);
+        commit(&mut app, "first target");
+        let selected = app.current_match().unwrap();
+        app.update(Action::NextSection).unwrap();
+        settle(&mut app);
+
+        app.update(Action::BeginSearch).unwrap();
+        app.update(Action::SearchInsert('二')).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 8))).unwrap();
+        app.update(Action::SearchInsert('章')).unwrap();
+        settle(&mut app);
+
+        let state = app.render_state().unwrap();
+        assert_eq!(state.activity, None);
+        assert_eq!(state.rows.get(0).unwrap().text, "two starts");
+        assert_eq!(
+            state.status,
+            SearchStatus::Draft {
+                draft: "二章",
+                limit_hit: false,
+            }
+        );
+
+        app.update(Action::SearchCancel).unwrap();
+        settle(&mut app);
+        assert_eq!(app.current_match(), Some(selected));
+        let state = app.render_state().unwrap();
+        assert_eq!(state.book.unwrap().section_title, Some("Two"));
+        assert_eq!(state.rows.get(0).unwrap().text, "two starts");
+    }
+
+    #[test]
+    fn starting_a_search_preserves_pending_inline_section_reflow() {
+        let (document, _) = inline_section_book();
+        let mut app = App::new(document);
+        app.update(Action::Resize(Geometry::new(80, 4))).unwrap();
+        settle(&mut app);
+        app.update(Action::NextSection).unwrap();
+        settle(&mut app);
+
+        app.update(Action::Resize(Geometry::new(40, 4))).unwrap();
+        app.update(Action::BeginSearch).unwrap();
+        settle(&mut app);
+        let state = app.render_state().unwrap();
+        assert_eq!(state.activity, None);
+        assert_eq!(state.book.unwrap().section_ordinal, Some(2));
+        assert!(state.rows.get(0).unwrap().text.contains("SECOND"));
     }
 
     #[test]
