@@ -169,6 +169,7 @@ from search input closes only with Esc or `F1`.
 | EPUB linear spine | Source content across all linear-spine chapters is limited to 128 MiB combined |
 | EPUB projected text | The UTF-8 text produced from an EPUB is limited to 32 MiB |
 | Layout | Automatic soft wrap; EPUB reading columns are centered and capped at 80 cells |
+| Chinese punctuation | Soft wrapping keeps a fullwidth comma (`，`) with the preceding character when both fit |
 | Line endings | LF, CRLF, and CR are recognized |
 | Tabs | Expanded to four-column tab stops |
 | Control sequences | Displayed inertly; ANSI styling is not interpreted |
@@ -190,8 +191,9 @@ Books open at their first heading. Press `g` to see any earlier text.
 The `[` and `]` keys follow the EPUB 2 NCX or EPUB 3 navigation document.
 TUT uses XHTML headings only if it finds no usable navigation entries.
 If the book omits chapters from its navigation, use `/` to search for a
-chapter title. After a search jump, the status line shows the section at
-the top of the screen, which can precede the highlighted match.
+chapter title. After a search jump, the status line and section keys follow
+the section containing the match, even after a resize. Scroll manually or
+clear the search to use the section at the top of the screen again.
 
 The reader follows only the linear spine and does not render CSS,
 bitmap images, fixed-layout pages, fonts, DRM-protected content, link activation,

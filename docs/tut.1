@@ -9,6 +9,9 @@ tut \- read UTF-8 text and EPUB books in the terminal
 is a full-screen reader for local UTF-8 text and reflowable EPUB books.
 It displays the document with Unicode-aware soft wrapping and provides
 line, page, document, and literal-search navigation.
+When a fullwidth comma (U+FF0C) would wrap onto a new line,
+.B tut
+moves the preceding character with it if both fit.
 .PP
 The contents of the document are treated as text, not as terminal commands.
 Terminal control characters are displayed as replacement characters rather
@@ -34,8 +37,10 @@ Section movement follows the EPUB 2 NCX or EPUB 3 navigation document.
 TUT uses XHTML headings only when it finds no usable navigation entries.
 If the book omits chapters from its navigation, search for a chapter title with
 .BR / .
-After a search jump, the status line shows the section at the top of the screen,
-which can precede the highlighted match.
+After a search jump, the status line and section keys follow the section
+containing the match, even after a resize.
+Scroll manually or clear the search to use the section at the top of the
+screen again.
 Books initially open at the first projected heading;
 .B g
 also exposes earlier front matter.
