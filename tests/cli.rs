@@ -1600,6 +1600,28 @@ mod pty {
     }
 
     #[test]
+    fn idle_first_open_preserves_progress_from_another_reader() {
+        let home = tempdir().unwrap();
+        let path = home.path().join("notes");
+        std::fs::write(&path, "START\n1\n2\n3\n4\n5\n6\n7\n8\nLAST_LINE").unwrap();
+        let input = TestInput::Path(&path);
+        let mut idle = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        idle.wait_for(b"START").unwrap();
+        let mut active = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        active.wait_for(b"START").unwrap();
+        active.write_command(b"G").unwrap();
+        active.wait_for(b"LAST_LINE").unwrap();
+        quit_reader(active);
+        let positions = home.path().join("tut/positions");
+        let before = std::fs::read(&positions).unwrap();
+        quit_reader(idle);
+        assert_eq!(std::fs::read(positions).unwrap(), before);
+        let mut reopened = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        reopened.wait_for(b"LAST_LINE").unwrap();
+        quit_reader(reopened);
+    }
+
+    #[test]
     fn resume_does_not_overwrite_a_newer_position_from_an_idle_reader() {
         let home = tempdir().unwrap();
         let path = save_passage(home.path());

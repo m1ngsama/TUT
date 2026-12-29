@@ -109,7 +109,8 @@ fn run_open(command: OpenCommand, resume: bool) -> Result<RunResult, TutError> {
             if let Some(offset) = initial {
                 app.resume_at(offset)?;
             }
-            Some((positions, initial))
+            let start = initial.unwrap_or_else(|| app.document().preferred_start().get());
+            Some((positions, start))
         } else {
             None
         };
@@ -122,9 +123,9 @@ fn run_open(command: OpenCommand, resume: bool) -> Result<RunResult, TutError> {
     let result = run_document(&mut app, &mut handlers, &mut observer, input);
     let result = finish_signal_handlers(handlers, result)?;
     if result == RunResult::Completed(RunOutcome::Normal)
-        && let Some((positions, initial)) = positions
+        && let Some((positions, start)) = positions
         && let Some(offset) = app.last_displayed()
-        && Some(offset) != initial
+        && offset != start
     {
         app.document().validate()?;
         positions.save(offset).map_err(position_error)?;

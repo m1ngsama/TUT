@@ -121,7 +121,8 @@ usual opening position.
 
 Without `--resume`, TUT neither reads nor writes saved positions. Standard
 input always skips them. Interrupting a session leaves the previous position
-intact.
+intact. If you quit at the position where you started, TUT leaves any
+progress saved by another window alone.
 
 TUT keeps up to 128 file fingerprints and text offsets in
 `$XDG_STATE_HOME/tut/positions`. If `XDG_STATE_HOME` is empty, unset, or
