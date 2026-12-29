@@ -126,6 +126,7 @@ Press `F1` in TUT for a guide adapted to the current terminal size.
 | `g`, Home | Start of document |
 | `G`, End | End of document |
 | `[`, `]` | Previous or next EPUB section |
+| `t` | Browse EPUB sections when the book has any |
 | `/` | Enter search |
 | `n`, `N` | Next or previous match |
 | `1`-`9999` before a relative motion | Repeat the motion |
@@ -139,6 +140,18 @@ Press `F1` in TUT for a guide adapted to the current terminal size.
 Counts apply to line, page, half-page, EPUB-section, and match movement. A count
 starts with `1`-`9`; subsequent digits may include `0`. A digit that would raise
 the count above 9999 is rejected while the existing prefix is preserved.
+
+### EPUB sections
+
+Press `t` while reading to select a section by title. The list opens at the
+current section, or the first entry if you are reading the front matter.
+Use `j` and `k` or the arrow keys to move, PageDown and PageUp to page,
+and `g` or `G` to reach the first or last entry. Press Enter to jump.
+Esc or `t` returns to your place. Both actions preserve the search query.
+
+The list shows up to 4096 sections in reading order. It uses the same
+destinations as `[` and `]`, so it can omit entries from the original
+table of contents that have no corresponding text.
 
 ### Search input
 
@@ -195,9 +208,9 @@ chapter title. After a search jump, the status line and section keys follow
 the section containing the match, even after a resize. Scroll manually or
 clear the search to use the section at the top of the screen again.
 
-The reader follows only the linear spine and does not render CSS,
-bitmap images, fixed-layout pages, fonts, DRM-protected content, link activation,
-or a table-of-contents browser.
+The reader follows only the linear spine. It does not render CSS, bitmap
+images, fixed-layout pages, fonts, or DRM-protected content. Links in the
+text are inactive.
 
 TUT does not currently follow or reload growing files, switch between multiple
 documents, run regular-expression searches, or provide mouse and configuration

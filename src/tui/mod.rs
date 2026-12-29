@@ -888,6 +888,7 @@ mod tests {
         Pending,
         Reader,
         Help,
+        Sections,
     }
 
     #[derive(Debug, Default)]
@@ -1119,6 +1120,7 @@ mod tests {
                 ViewState::Pending(_) => DrawKind::Pending,
                 ViewState::Reader(_) => DrawKind::Reader,
                 ViewState::Help { .. } => DrawKind::Help,
+                ViewState::Sections { .. } => DrawKind::Sections,
             };
             self.draws.push(kind);
             self.call("draw").map_err(|source| TutError::Io {

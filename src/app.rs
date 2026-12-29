@@ -91,12 +91,14 @@ pub(super) enum ContentMode {
 pub(super) enum Mode {
     Content(ContentMode),
     Help { return_to: ContentMode },
+    Sections { selected: usize },
 }
 
 impl Mode {
     const fn content(&self) -> &ContentMode {
         match self {
             Self::Content(content) | Self::Help { return_to: content } => content,
+            Self::Sections { .. } => &ContentMode::Reading,
         }
     }
 
@@ -125,6 +127,9 @@ pub(super) enum Action {
     DocumentEnd,
     NextSection,
     PreviousSection,
+    ShowSections,
+    OpenSection,
+    DismissSections,
     BeginSearch,
     SearchInsert(char),
     SearchBackspace,
@@ -647,7 +652,14 @@ pub(super) struct BookState<'a> {
 pub(super) enum ViewState<'a> {
     Reader(RenderState<'a>),
     Pending(PendingState<'a>),
-    Help { q_closes: bool, book: bool },
+    Help {
+        q_closes: bool,
+        book: bool,
+    },
+    Sections {
+        sections: &'a [BookSection],
+        selected: usize,
+    },
 }
 
 struct RenderViewportCache {
@@ -1265,7 +1277,7 @@ impl App {
     }
 
     pub(super) fn frame_ready(&self) -> bool {
-        self.mode.is_help() || self.reader_frame_ready()
+        !matches!(self.mode, Mode::Content(_)) || self.reader_frame_ready()
     }
 
     fn cancel_render_scan(&mut self) -> bool {
@@ -1336,6 +1348,17 @@ impl App {
     }
 
     pub(super) fn view_state(&mut self) -> Result<ViewState<'_>, TutError> {
+        if let Mode::Sections { selected } = self.mode {
+            self.document.validate()?;
+            return Ok(ViewState::Sections {
+                sections: self
+                    .document
+                    .book()
+                    .expect("sections require a book")
+                    .sections(),
+                selected,
+            });
+        }
         if let Mode::Help { return_to } = &self.mode {
             return Ok(ViewState::Help {
                 q_closes: matches!(return_to, ContentMode::Reading),
@@ -1454,6 +1477,9 @@ impl App {
     }
 
     fn background_schedule(&self) -> Option<BackgroundSchedule> {
+        if matches!(self.mode, Mode::Sections { .. }) {
+            return None;
+        }
         let viewport_pending = self.geometry.is_usable()
             && self
                 .viewport_request
@@ -1786,6 +1812,7 @@ impl App {
         let helping = self.mode.is_help();
         let changed = match action {
             Action::Resize(geometry) => self.resize(geometry),
+            _ if matches!(self.mode, Mode::Sections { .. }) => self.update_sections(action),
             Action::RepeatDigit(digit) if reading => self.insert_repeat_digit(digit),
             Action::RepeatBackspace if reading => self.backspace_repeat(),
             Action::RepeatCancel if reading => self.cancel_repeat(),
@@ -1803,6 +1830,7 @@ impl App {
             Action::DocumentEnd if reading => self.document_end(),
             Action::NextSection if reading => self.move_section_repeated(true),
             Action::PreviousSection if reading => self.move_section_repeated(false),
+            Action::ShowSections if reading => self.show_sections(),
             Action::BeginSearch if reading => self.begin_search(),
             Action::SearchInsert(character) if editing => self.insert_search(character)?,
             Action::SearchBackspace if editing => self.backspace_search(),
@@ -1905,6 +1933,51 @@ impl App {
             .checked_mul(repeat)
             .expect("bounded repeat counts and terminal heights fit viewport row counts");
         self.move_rows(downward, amount) || consumed
+    }
+
+    fn show_sections(&mut self) -> bool {
+        let canceled = self.cancel_repeat();
+        let Some(book) = self
+            .book_state(self.anchor)
+            .filter(|book| book.section_total != 0)
+        else {
+            return canceled;
+        };
+        self.mode = Mode::Sections {
+            selected: book.section_ordinal.unwrap_or(1) - 1,
+        };
+        true
+    }
+
+    fn update_sections(&mut self, action: Action) -> bool {
+        let Mode::Sections { selected } = &mut self.mode else {
+            return false;
+        };
+        let sections = self
+            .document
+            .book()
+            .expect("sections require a book")
+            .sections();
+        let last = sections.len() - 1;
+        let page = usize::from(self.geometry.rows - 2);
+        let next = match action {
+            Action::LineUp => selected.saturating_sub(1),
+            Action::LineDown => (*selected + 1).min(last),
+            Action::PageUp => selected.saturating_sub(page),
+            Action::PageDown => (*selected + page).min(last),
+            Action::DocumentStart => 0,
+            Action::DocumentEnd => last,
+            Action::DismissSections | Action::OpenSection => {
+                let target = sections[*selected].target();
+                self.mode = Mode::Content(ContentMode::Reading);
+                if action == Action::OpenSection {
+                    self.schedule_section_jump(target);
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        std::mem::replace(selected, next) != next
     }
 
     fn move_section_repeated(&mut self, forward: bool) -> bool {
@@ -3206,6 +3279,65 @@ mod tests {
                 .rows
                 .iter()
                 .all(|row| !row.text.contains("front matter"))
+        );
+    }
+
+    #[test]
+    fn section_list_tracks_the_match_and_dismisses_without_moving() {
+        let (mut app, _) = book_reader(80, 10);
+        commit(&mut app, "second target");
+        let anchor = app.anchor;
+        let selected = app.current_match().unwrap();
+        app.update(Action::ShowSections).unwrap();
+        assert!(matches!(
+            app.view_state().unwrap(),
+            ViewState::Sections { selected: 1, .. }
+        ));
+        assert!(app.background_work().is_none());
+        app.update(Action::LineDown).unwrap();
+        app.update(Action::DismissSections).unwrap();
+        assert_eq!(app.anchor, anchor);
+        assert_eq!(app.current_match(), Some(selected));
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            Some("Two")
+        );
+    }
+
+    #[test]
+    fn section_list_clamps_pages_and_opens_the_selected_target_after_resize() {
+        let (mut app, offsets) = book_reader(80, 10);
+        app.update(Action::ShowSections).unwrap();
+        app.update(Action::PageDown).unwrap();
+        assert_eq!(app.update(Action::LineDown).unwrap(), Outcome::Unchanged);
+        app.update(Action::Resize(Geometry::new(16, 4))).unwrap();
+        assert!(matches!(
+            app.view_state().unwrap(),
+            ViewState::Sections { selected: 2, .. }
+        ));
+        app.update(Action::PageUp).unwrap();
+        assert_eq!(app.update(Action::LineUp).unwrap(), Outcome::Unchanged);
+        app.update(Action::LineDown).unwrap();
+        app.update(Action::OpenSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, offsets.section_targets[1]);
+        assert!(matches!(app.view_state().unwrap(), ViewState::Reader(_)));
+    }
+
+    #[test]
+    fn section_list_is_unavailable_without_indexed_sections() {
+        let mut app = reader("text", 80, 24);
+        assert_eq!(
+            app.update(Action::ShowSections).unwrap(),
+            Outcome::Unchanged
+        );
+        let book = BookStructure::new(Some("Book".to_owned()), None, vec![], vec![]);
+        let document = Document::from_book_text(Path::new("book.epub"), "text".to_owned(), book);
+        let mut app = App::new(document);
+        app.update(Action::Resize(Geometry::new(80, 24))).unwrap();
+        assert_eq!(
+            app.update(Action::ShowSections).unwrap(),
+            Outcome::Unchanged
         );
     }
 

@@ -1227,6 +1227,22 @@ mod pty {
     }
 
     #[test]
+    fn epub_section_list_jumps_to_a_heading_and_restores_the_terminal() {
+        let file = epub_fixture();
+        let mut pty = PtyChild::spawn(file.path()).unwrap();
+        pty.wait_for(b"section 1/2").unwrap();
+        pty.write_command(b"t").unwrap();
+        pty.wait_for(b"Sections").unwrap();
+        let start = pty.output.len();
+        pty.write_command(b"j\r").unwrap();
+        pty.wait_for_after(start, b"section 2/2").unwrap();
+        pty.write_command(b"q").unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(0));
+        assert!(pty.stderr_output.is_empty());
+        assert_session_terminal_restored(&pty);
+    }
+
+    #[test]
     fn epub_input_cannot_be_reused_as_its_session_log() {
         let file = epub_fixture();
         let before = std::fs::read(file.path()).unwrap();
