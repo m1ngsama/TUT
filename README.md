@@ -1,88 +1,71 @@
-# TUT
+# ![TUT — Read text and EPUB in your terminal.](docs/images/tut-banner.webp)
 
-[![CI](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml/badge.svg)](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[Install](#install-from-source) · [Usage](#usage) · [Keys](#keys) ·
+[Resume](#resume-reading) · [Limits](#input-contract-and-limits)
 
-TUT is a focused document reader for Unix terminals.
+Open a book, search a text file, or pipe a command's output into TUT.
+Text wraps to fit the window. EPUB books use a centered column up to 80
+cells wide.
 
-![TUT reading docs/PROJECT.md: paging, then searching for "terminal" with matches highlighted](docs/images/tut-reader.webp)
-
-It reads one finite UTF-8 text document or reflowable EPUB book, presents it
-safely, and gets out of the way. TUT does not edit content, interpret document
-control sequences, fetch remote resources, or execute book scripts. Other
-programs compose with TUT through standard input.
-
-TUT is under active pre-1.0 development. The current product is deliberately
-narrow: a reliable local reader, not yet a complete replacement for `less`.
-
-## What it provides
-
-- UTF-8 and Unicode-grapheme-aware display with automatic soft wrapping.
-- EPUB 2 and EPUB 3 main-reading-order projection for DRM-free reflowable books.
-- Vim- and pager-style line, page, half-page, and document navigation.
-- Exact, case-sensitive literal search with highlighting and match navigation.
-- Bounded numeric prefixes such as `12j`, `3 Space`, and `5n`.
-- Responsive status information, exact `TOP`/`END`/`ALL` markers, and F1 help.
-- Incremental layout, indexing, rendering, and search work so input and signals
-  remain observable during expensive operations.
-- Explicit handling of terminal resize, suspension, continuation, EOF, HUP,
-  interrupts, and terminal restoration.
-- Safe projection of control and bidirectional-formatting characters instead
-  of executing or invisibly applying them.
-- Optional local session metrics that exclude document text, queries, paths,
-  and individual keys.
-
-TUT follows the Unix idea of doing one job well. Its product and engineering
-contract is described in [the project principles](docs/PROJECT.md).
+[v0.0.5](https://github.com/m1ngsama/TUT/releases/tag/v0.0.5) reads plain
+text. The `main` branch adds EPUB support. See the [changelog](CHANGELOG.md)
+for the release status of the section list, session marks, and saved positions.
 
 ## Install from source
 
-TUT currently targets Linux and macOS. Building requires Git and Rust 1.88.0
-or newer.
+On Linux and macOS, use Git and Rust 1.88.0 or newer to install from `main`.
+To try a pull request, check out its branch before running `cargo install`.
 
 ```sh
 git clone https://github.com/m1ngsama/TUT.git
 cd TUT
 cargo install --path . --locked
+tut docs/PROJECT.md
 ```
 
-The repository also provides GNU-style Make targets:
+Press Space to turn the page. Type `/terminal` and press Enter to highlight
+matches. Press `n` to jump to the next one and `q` to quit.
+
+<details>
+<summary>Watch the terminal demo</summary>
+
+![TUT paging through docs/PROJECT.md and stepping through matches for “terminal”](docs/images/tut-reader.webp)
+
+</details>
+
+<details>
+<summary>Install with Make to include the manual</summary>
+
+Cargo installs only the executable. To install [tut(1)](docs/tut.1) as well,
+run this command from the repository root instead of `cargo install`.
 
 ```sh
-make
 make install prefix="$HOME/.local"
 ```
 
-The Make path installs both the executable and [tut(1)](docs/tut.1); the Cargo
-command installs only the executable. `prefix`, `exec_prefix`, `bindir`,
-`mandir`, and `DESTDIR` may be overridden. Use the same prefix with
-`make uninstall` to remove the installed files.
+You can override `prefix`, `exec_prefix`, `bindir`, `mandir`, and `DESTDIR`.
+To remove both files, use the same settings with `make uninstall`.
+
+</details>
 
 ## Usage
 
-Read a regular file:
-
 ```sh
 tut notes.txt
-```
-
-Read an EPUB book:
-
-```sh
 tut book.epub
+git log --oneline | tut -
 ```
 
-Read finite output from another Unix program:
+TUT reads UTF-8 text and DRM-free, reflowable EPUB 2 and EPUB 3 books.
+It displays control characters as text, ignores scripts, and never
+fetches remote content.
 
-```sh
-rg --color=never 'pattern' . | tut -
-gzip -cd archive.txt.gz | tut -
-```
+With `tut -`, TUT reads standard input into a private snapshot. It waits
+for EOF before opening the reader, so use a command that finishes.
+Keyboard input comes from the controlling terminal through `/dev/tty`.
 
-When content comes from a pipe, TUT reads commands from the controlling
-terminal through `/dev/tty`. Standard input is validated and buffered to a
-private snapshot through EOF before the interface opens; TUT is not a live
-stream follower.
+<details>
+<summary>Command-line options and special filenames</summary>
 
 <!-- BEGIN TUT HELP -->
 ```text
@@ -105,11 +88,12 @@ TUT home page: https://github.com/m1ngsama/TUT
 ```
 <!-- END TUT HELP -->
 
-Use `-` as `FILE` to read standard input. Use `--` before a filename beginning
-with `-`; use `./-` to open a file literally named `-`.
+Use `tut -- -notes.txt` for a name that starts with a dash. Use `tut ./-` for
+a file named `-`.
 
-`TUT_LOG_FILE` is an alternative to `--log-file`; the command-line option wins
-when both are set.
+The `--log-file` option takes precedence over `TUT_LOG_FILE`.
+
+</details>
 
 ## Resume reading
 
@@ -124,6 +108,9 @@ input always skips them. Interrupting a session leaves the previous position
 intact. If you quit at the position where you started, TUT leaves any
 progress saved by another window alone.
 
+<details>
+<summary>Where TUT saves your place and how to clear it</summary>
+
 TUT keeps up to 128 file fingerprints and text offsets in
 `$XDG_STATE_HOME/tut/positions`. If `XDG_STATE_HOME` is empty, unset, or
 relative, TUT uses `$HOME/.local/state/tut/positions`. This private file
@@ -131,10 +118,12 @@ contains no paths, document text, searches, or session marks. TUT reports a
 damaged file and leaves it intact. To clear all positions, close TUT and
 remove the file.
 
+</details>
+
 ## Keys
 
-Press `F1` for a keyboard guide. It uses shorter descriptions in narrow
-windows and shows the full guide when both the width and height allow.
+Press `F1` for a keyboard guide that fits the window. Try `12j` to move
+down 12 lines or `5n` to jump forward five matches.
 
 ### Reading
 
@@ -149,7 +138,7 @@ windows and shows the full guide when both the width and height allow.
 | `G`, End | End of document |
 | `[`, `]` | Previous or next EPUB section |
 | `t` | Browse EPUB sections when the book has any |
-| `ma` / `'a` | Set mark a or jump to it. Use any lowercase letter from a to z |
+| `ma` / `'a` | Set mark `a` or jump to it. Use any lowercase letter from a to z |
 | `/` | Enter search |
 | `n`, `N` | Next or previous match |
 | `1`-`9999` before a relative motion | Repeat the motion |
@@ -160,16 +149,16 @@ windows and shows the full guide when both the width and height allow.
 | `Ctrl-C` | Interrupt |
 | `Ctrl-Z` | Suspend through Unix job control |
 
-Counts apply to line, page, half-page, EPUB-section, and match movement. A count
-starts with `1`-`9`; subsequent digits may include `0`. A digit that would raise
-the count above 9999 is rejected while the existing prefix is preserved.
+Counts apply to lines, pages, half pages, EPUB sections, and matches.
+Start with `1` through `9`. Later digits can include `0`. TUT ignores
+any digit that would take the count above 9999.
 
 ### Session marks
 
-Press `m` and a lowercase letter to mark the top row, then press `'` and the
-same letter to return. An EPUB section jump or search jump marks the
-destination even when earlier text is visible. TUT finds the row containing
-the mark at the current width and puts it at the top. The search stays active.
+Press `ma` to mark the top row and `'a` to return to it. After a jump to an
+EPUB section or a search match, `ma` marks the destination even if earlier
+text is visible. If you resize the window, TUT finds the row containing
+the mark at the new width. The search stays active.
 
 Esc cancels the prompt. Reusing a letter replaces its mark. The 26 marks
 work with files and standard input and disappear when you quit.
@@ -193,11 +182,11 @@ table of contents that have no corresponding text.
 
 | Key | Action |
 | --- | --- |
-| Text | Extend the draft query; `q` is text in this mode |
+| Text | Add to the query. `q` types a letter in this mode |
 | Backspace | Remove the previous grapheme |
 | Up | Recall the committed query when the draft is empty |
 | `Ctrl-U` | Clear the draft |
-| Enter | Apply the draft; an empty draft clears committed search |
+| Enter | Search for the draft text or clear the search if the draft is empty |
 | Esc | Cancel the draft and retain committed search |
 | `F1` | Open help without losing the draft |
 | `Ctrl-C` | Interrupt |
@@ -214,20 +203,28 @@ match also has an underline and bold text, even inside a heading.
 
 ## Input contract and limits
 
+TUT is under active development and is not yet a complete replacement for `less`.
+It reads files up to 32 MiB in a terminal at least 16 columns by 4 rows.
+It doesn't follow growing files, switch documents, or support regular
+expressions, mouse input, or configuration files.
+
+<details>
+<summary>File sizes, text handling, and terminal limits</summary>
+
 | Property | Current behavior |
 | --- | --- |
 | Input | One regular UTF-8 text or `.epub` file, or one finite UTF-8 standard-input snapshot |
-| Text encoding | Valid UTF-8; an initial UTF-8 BOM is accepted and hidden |
+| Text encoding | Valid UTF-8. TUT hides an initial byte order mark |
 | Maximum input size | 32 MiB, including EPUB archives and standard input |
 | EPUB expansion | 4096 entries, 8 MiB per entry, and 256 MiB total |
 | EPUB linear spine | Source content across all linear-spine chapters is limited to 128 MiB combined |
 | EPUB projected text | The UTF-8 text produced from an EPUB is limited to 32 MiB |
-| Layout | Automatic soft wrap; EPUB reading columns are centered and capped at 80 cells |
+| Layout | Unicode-aware soft wrap. EPUB columns are centered and capped at 80 cells |
 | Chinese punctuation | Soft wrapping keeps common opening marks such as `《` with the next character and closing marks such as `，。！？》` with the previous one when they fit |
 | Nonbreaking spaces | Prefer an earlier ordinary space to breaking at U+00A0 or U+202F. Either can still end a line when no other space is available |
 | Line endings | LF, CRLF, and CR are recognized |
 | Tabs | Expanded to four-column tab stops |
-| Control sequences | Displayed inertly; ANSI styling is not interpreted |
+| Control sequences | TUT displays control and bidirectional formatting characters without applying them |
 | Oversized graphemes | A grapheme over 1024 UTF-8 bytes is replaced safely |
 | Opened file mutation | Fingerprint changes are reported as an error |
 | Minimum terminal | 16 columns by 4 rows for the reader view |
@@ -236,6 +233,11 @@ match also has an underline and bold text, even inside a heading.
 
 Windows is not supported. Other Unix systems may work, but are not currently
 covered by the terminal and signal test matrix.
+
+</details>
+
+<details>
+<summary>How TUT reads EPUB files and finds chapters</summary>
 
 TUT recognizes the `.epub` extension regardless of case.
 To read a plain UTF-8 file with that extension, use `tut - < file.epub`.
@@ -254,10 +256,10 @@ The reader follows only the linear spine. It does not render CSS, bitmap
 images, fixed-layout pages, fonts, or DRM-protected content. Links in the
 text are inactive.
 
-TUT does not currently follow or reload growing files, switch between multiple
-documents, run regular-expression searches, or provide mouse and configuration
-systems. Convert formats other than EPUB to finite UTF-8 text before piping
-them to TUT.
+To read other formats, convert them to finite UTF-8 text and pipe the result
+to `tut -`.
+
+</details>
 
 ## Session logging
 
@@ -276,7 +278,13 @@ errors during these final steps.
 
 ## Development
 
-The normal local checks mirror the CI gates:
+[![CI](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml/badge.svg)](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml)
+
+See the [project principles](docs/PROJECT.md) for how TUT handles terminal
+cleanup and keeps layout and search interruptible. [CONTRIBUTING.md](CONTRIBUTING.md)
+explains how to set up the toolchain and install `cargo-audit`.
+
+Run the local checks from the repository root.
 
 ```sh
 cargo fmt --all -- --check
@@ -286,14 +294,11 @@ cargo audit --file Cargo.lock
 make distcheck
 ```
 
-CI exercises the current toolchain and Rust 1.88.0 on Ubuntu, plus the current
-toolchain on macOS. See [CONTRIBUTING.md](CONTRIBUTING.md) before proposing a
-change and [CHANGELOG.md](CHANGELOG.md) for user-visible release history.
+CI tests the current toolchain and Rust 1.88.0 on Ubuntu, plus the current
+toolchain on macOS.
 
-The terminal-reader product starts at `v0.0.2` and uses the `0.0.x` version
-line. The older `v0.0.1`, `v2`, and date/hash tags belong to an earlier
-browser-oriented project and are retained only as repository history; they do
-not describe this program's compatibility or maturity.
+The terminal reader starts at `v0.0.2`. The `v0.0.1`, `v2`, and date or hash
+tags belong to an earlier browser project.
 
 ## Reporting problems
 
