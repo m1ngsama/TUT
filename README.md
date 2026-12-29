@@ -190,8 +190,9 @@ Books open at their first heading. Press `g` to see any earlier text.
 The `[` and `]` keys follow the EPUB 2 NCX or EPUB 3 navigation document.
 TUT uses XHTML headings only if it finds no usable navigation entries.
 If the book omits chapters from its navigation, use `/` to search for a
-chapter title. After a search jump, the status line shows the section at
-the top of the screen, which can precede the highlighted match.
+chapter title. After a search jump, the status line and section keys follow
+the section containing the match, even after a resize. Scroll manually or
+clear the search to use the section at the top of the screen again.
 
 The reader follows only the linear spine and does not render CSS,
 bitmap images, fixed-layout pages, fonts, DRM-protected content, link activation,

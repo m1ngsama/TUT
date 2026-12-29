@@ -707,6 +707,9 @@ enum ViewportRequest {
     Reflow {
         target: SourceOffset,
     },
+    Recenter {
+        target: SourceOffset,
+    },
     Move {
         target: SourceOffset,
         delta: RowDelta,
@@ -739,6 +742,7 @@ impl ViewportRequest {
     const fn target(self, source_end: SourceOffset) -> SourceOffset {
         match self {
             Self::Reflow { target }
+            | Self::Recenter { target }
             | Self::Move { target, .. }
             | Self::Search { target }
             | Self::Section { target } => target,
@@ -754,7 +758,9 @@ impl ViewportRequest {
         let target = self.target(source_end);
         let delta = match self {
             Self::Move { delta, .. } => delta,
-            Self::Search { .. } => RowDelta::Backward(usize::from(height.get() / 2)),
+            Self::Search { .. } | Self::Recenter { .. } => {
+                RowDelta::Backward(usize::from(height.get() / 2))
+            }
             Self::Reflow { .. } | Self::Section { .. } | Self::End => RowDelta::Forward(0),
         };
         (target, delta)
@@ -768,8 +774,15 @@ impl ViewportRequest {
                 FollowEndPolicy::AtEnd => at_end,
                 FollowEndPolicy::Always => true,
             },
-            Self::Reflow { .. } | Self::Search { .. } | Self::Section { .. } => false,
+            Self::Reflow { .. }
+            | Self::Recenter { .. }
+            | Self::Search { .. }
+            | Self::Section { .. } => false,
         }
+    }
+
+    const fn is_reflow(self) -> bool {
+        matches!(self, Self::Reflow { .. } | Self::Recenter { .. })
     }
 
     const fn is_move(self) -> bool {
@@ -785,6 +798,7 @@ pub(super) struct App {
     anchor: SourceOffset,
     anchor_is_row_start: bool,
     section_focus: Option<SourceOffset>,
+    focused_book_match: Option<SourceOffset>,
     follow_end: bool,
     geometry: Geometry,
     mode: Mode,
@@ -1027,6 +1041,7 @@ impl App {
             anchor,
             anchor_is_row_start,
             section_focus: None,
+            focused_book_match: None,
             follow_end: false,
             geometry: Geometry::new(0, 0),
             mode: Mode::Content(ContentMode::Reading),
@@ -1154,7 +1169,7 @@ impl App {
 
     fn book_state(&self, at: SourceOffset) -> Option<BookState<'_>> {
         let book = self.document.book()?;
-        let at = self.section_focus.unwrap_or(at);
+        let at = self.section_focus.or(self.focused_book_match).unwrap_or(at);
         let sections = book.sections();
         let section_count = sections.partition_point(|section| section.target() <= at);
         let section_ordinal = (section_count != 0).then_some(section_count);
@@ -1349,6 +1364,7 @@ impl App {
             Some(
                 ViewportRequest::Move { .. }
                 | ViewportRequest::Reflow { .. }
+                | ViewportRequest::Recenter { .. }
                 | ViewportRequest::Section { .. },
             ) => Some(ViewActivity::PreparingView),
             Some(ViewportRequest::Search { .. }) | None => None,
@@ -1439,9 +1455,9 @@ impl App {
 
     fn background_schedule(&self) -> Option<BackgroundSchedule> {
         let viewport_pending = self.geometry.is_usable()
-            && self.viewport_request.is_some_and(|request| {
-                self.mode.content_is_reading() || matches!(request, ViewportRequest::Reflow { .. })
-            });
+            && self
+                .viewport_request
+                .is_some_and(|request| self.mode.content_is_reading() || request.is_reflow());
         if viewport_pending {
             let request = self
                 .viewport_request
@@ -1672,12 +1688,20 @@ impl App {
         self.anchor = located.anchor;
         self.anchor_is_row_start = true;
         match request {
-            ViewportRequest::Section { target } => self.section_focus = Some(target),
-            ViewportRequest::Search { .. } | ViewportRequest::End => self.section_focus = None,
-            ViewportRequest::Move { .. } if located.anchor != previous_anchor => {
-                self.section_focus = None;
+            ViewportRequest::Section { target } => {
+                self.section_focus = Some(target);
+                self.focused_book_match = None;
             }
-            ViewportRequest::Move { .. } | ViewportRequest::Reflow { .. } => {}
+            ViewportRequest::Search { target } => {
+                self.section_focus = None;
+                self.focused_book_match = self.document.book().map(|_| target);
+            }
+            ViewportRequest::Move { .. } if located.anchor == previous_anchor => {}
+            ViewportRequest::Reflow { .. } | ViewportRequest::Recenter { .. } => {}
+            ViewportRequest::Move { .. } | ViewportRequest::End => {
+                self.section_focus = None;
+                self.focused_book_match = None;
+            }
         }
         self.follow_end = request.follows_end(located.at_end);
         if request.is_move() {
@@ -1891,8 +1915,11 @@ impl App {
         if book.sections().is_empty() {
             return consumed;
         }
-        let origin = match self.viewport_request {
-            Some(ViewportRequest::Section { target }) => target,
+        let origin = match (self.viewport_request, self.focused_book_match) {
+            (Some(ViewportRequest::Section { target }), _) => target,
+            (_, Some(at)) => book
+                .section_at_or_before(at)
+                .map_or(at, BookSection::target),
             _ => self.section_focus.unwrap_or(self.anchor),
         };
         let mut target = origin;
@@ -1953,20 +1980,22 @@ impl App {
         if self.follow_end {
             self.follow_end = false;
             self.viewport_request = Some(ViewportRequest::End);
-        } else if rebuilt
-            && (self.section_focus.is_some() || self.anchor != self.document.source_start())
-        {
-            self.viewport_request = Some(
-                if self.section_focus.is_some() || first_layout && self.document.book().is_some() {
-                    ViewportRequest::Section {
-                        target: self.section_focus.unwrap_or(self.anchor),
-                    }
-                } else {
-                    ViewportRequest::Reflow {
-                        target: self.anchor,
-                    }
-                },
-            );
+        } else if rebuilt {
+            self.viewport_request = if let Some(target) = self.focused_book_match {
+                Some(ViewportRequest::Recenter { target })
+            } else if let Some(target) = self.section_focus {
+                Some(ViewportRequest::Section { target })
+            } else if self.anchor == self.document.source_start() {
+                None
+            } else if first_layout && self.document.book().is_some() {
+                Some(ViewportRequest::Section {
+                    target: self.anchor,
+                })
+            } else {
+                Some(ViewportRequest::Reflow {
+                    target: self.anchor,
+                })
+            };
         }
         true
     }
@@ -1996,6 +2025,7 @@ impl App {
         let source_start = self.document.source_start();
         let anchor_changed = self.anchor != source_start;
         let focus_changed = self.section_focus.take().is_some();
+        let match_changed = self.focused_book_match.take().is_some();
         let canceled_render = anchor_changed && self.cancel_render_scan();
         let canceled_viewport = self.cancel_viewport_request();
         let canceled_search = self.cancel_search_motion();
@@ -2004,6 +2034,7 @@ impl App {
             || canceled_search
             || anchor_changed
             || focus_changed
+            || match_changed
             || self.follow_end
             || canceled_repeat;
         self.anchor = source_start;
@@ -2075,7 +2106,10 @@ impl App {
 
     fn begin_search(&mut self) -> bool {
         self.cancel_repeat();
-        if !matches!(self.viewport_request, Some(ViewportRequest::Reflow { .. })) {
+        if !self
+            .viewport_request
+            .is_some_and(ViewportRequest::is_reflow)
+        {
             self.cancel_viewport_request();
         }
         self.cancel_search_motion();
@@ -2194,6 +2228,7 @@ impl App {
             self.locator = None;
         }
         self.search = None;
+        self.focused_book_match = None;
         true
     }
 
@@ -2205,13 +2240,14 @@ impl App {
         };
 
         if draft.is_empty() {
-            self.search = None;
+            self.cancel_committed_search();
             return Ok(true);
         }
 
         let mut reader = self.document.reader(&mut self.search_cache);
         reader.validate()?;
         self.search = SearchSession::new(&reader, draft, self.anchor)?;
+        self.focused_book_match = None;
         self.follow_end = false;
         self.search_turn = true;
         Ok(true)
@@ -3309,6 +3345,107 @@ mod tests {
         app.update(Action::LineDown).unwrap();
         settle(&mut app);
         assert_eq!(app.section_focus, None);
+    }
+
+    #[test]
+    fn book_search_uses_the_matched_section_for_both_directions() {
+        let (mut app, offsets) = book_reader(80, 10);
+        let [one, two, three] = offsets.section_targets;
+        commit(&mut app, "second target");
+        assert!(app.anchor < two);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            Some("Two")
+        );
+
+        app.update(Action::NextSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, three);
+        app.update(Action::PreviousMatch).unwrap();
+        settle(&mut app);
+        app.update(Action::PreviousSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, one);
+    }
+
+    #[test]
+    fn book_match_focus_follows_search_and_resize_until_manual_scroll() {
+        let (mut app, offsets) = book_reader(80, 10);
+        commit(&mut app, "target");
+        app.update(Action::NextMatch).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_ordinal,
+            Some(2)
+        );
+        app.update(Action::PreviousMatch).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_ordinal,
+            Some(1)
+        );
+
+        app.update(Action::NextMatch).unwrap();
+        settle(&mut app);
+        app.update(Action::Resize(Geometry::new(40, 12))).unwrap();
+        settle(&mut app);
+        assert!(app.anchor < offsets.section_targets[1]);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_ordinal,
+            Some(2)
+        );
+        app.update(Action::LineUp).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_ordinal,
+            Some(1)
+        );
+        app.update(Action::NextSection).unwrap();
+        settle(&mut app);
+        assert_eq!(app.anchor, offsets.section_targets[1]);
+    }
+
+    #[test]
+    fn clearing_or_replacing_a_query_releases_the_matched_book_section() {
+        let (mut app, _) = book_reader(80, 20);
+        commit(&mut app, "second target");
+        assert_eq!(app.anchor, app.document.source_start());
+        app.update(Action::SearchCancel).unwrap();
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            None
+        );
+
+        commit(&mut app, "second target");
+        commit(&mut app, "missing");
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            None
+        );
+
+        commit(&mut app, "second target");
+        app.update(Action::DocumentStart).unwrap();
+        settle(&mut app);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            None
+        );
+    }
+
+    #[test]
+    fn resize_during_a_new_query_does_not_restore_the_old_match() {
+        let (mut app, _) = book_reader(80, 10);
+        commit(&mut app, "second target");
+        app.update(Action::BeginSearch).unwrap();
+        app.update(Action::SearchInsert('z')).unwrap();
+        app.update(Action::Resize(Geometry::new(40, 12))).unwrap();
+        app.update(Action::SearchCommit).unwrap();
+        settle(&mut app);
+        assert_eq!(app.current_match(), None);
+        assert_eq!(
+            app.render_state().unwrap().book.unwrap().section_title,
+            Some("One")
+        );
     }
 
     #[test]
