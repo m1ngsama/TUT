@@ -21,6 +21,8 @@ tag does not describe the present program or its compatibility.
 
 ### Fixed
 
+- After returning to a session mark or resuming in the middle of a section,
+  press `[` to jump to the previous section.
 - Resizing the terminal and changing it back keeps your place in a long
   line. Near the end of a book, scrolling up from a section heading now
   moves by the requested number of rows.
