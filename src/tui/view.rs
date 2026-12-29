@@ -67,38 +67,38 @@ const COMMITTED_SEARCH_FOOTER: &[CopyTier] = &[
 ];
 const BOOK_READER_FOOTER: &[CopyTier] = &[
     CopyTier {
-        min_columns: 80,
-        text: "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches",
+        min_columns: 72,
+        text: "q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages",
     },
     CopyTier {
-        min_columns: 40,
-        text: "q quit F1 help [/] sections / search",
+        min_columns: 36,
+        text: "q quit F1 help / search t sections",
     },
     CopyTier {
         min_columns: 20,
-        text: "q quit [/] F1 help",
+        text: "q quit F1 t list /",
     },
     CopyTier {
         min_columns: 16,
-        text: "q quit [/] F1",
+        text: "q quit F1 t list",
     },
 ];
 const BOOK_COMMITTED_SEARCH_FOOTER: &[CopyTier] = &[
     CopyTier {
-        min_columns: 80,
-        text: "Esc clear  n/N matches  [/] sections  q quit  F1 help  / new search",
+        min_columns: 72,
+        text: "Esc clear  n/N matches  / search  t sections  [ ] prev/next  q quit  F1",
     },
     CopyTier {
-        min_columns: 40,
-        text: "Esc clear n/N [/] sections q quit F1",
+        min_columns: 36,
+        text: "Esc clear n/N t list [ ] q quit F1",
     },
     CopyTier {
         min_columns: 20,
-        text: "Esc [/] n/N q",
+        text: "Esc clear n/N t q F1",
     },
     CopyTier {
         min_columns: 16,
-        text: "Esc [/] n/N q",
+        text: "Esc n/N t list q",
     },
 ];
 const SEARCH_INPUT_FOOTER: &[CopyTier] = &[
@@ -292,16 +292,10 @@ fn render_reader(
     let content = centered_column(area, state.body_width);
     let header_text = view_header_text(state.filename, state.path, state.book, content.width)?;
     let status_text = status_text(state, content.width)?;
-    let help_text = view_footer_for(
-        state.status,
-        state.book.is_some_and(|book| book.section_total != 0),
-        area.width,
-    );
     let body_height = area.height - 3;
     let header = Rect::new(content.x, area.y, content.width, 1);
     let body = Rect::new(content.x, area.y + 1, content.width, body_height);
     let status = Rect::new(content.x, area.y + 1 + body_height, content.width, 1);
-    let help = Rect::new(area.x, area.y + 2 + body_height, area.width, 1);
 
     render_projected_line(frame.buffer_mut(), header, &header_text, symbols)?;
     render_body(
@@ -312,8 +306,13 @@ fn render_reader(
         symbols,
     )?;
     render_projected_line(frame.buffer_mut(), status, &status_text, symbols)?;
-    render_projected_line(frame.buffer_mut(), help, help_text, symbols)?;
-    Ok(())
+    render_footer(
+        frame.buffer_mut(),
+        content,
+        state.book,
+        state.status,
+        symbols,
+    )
 }
 
 fn render_pending(
@@ -325,21 +324,34 @@ fn render_pending(
     let content = centered_column(area, state.body_width);
     let header_text = view_header_text(state.filename, state.path, state.book, content.width)?;
     let status_text = pending_status_text(state.status, state.repeat, content.width)?;
-    let footer_text = view_footer_for(
-        state.status,
-        state.book.is_some_and(|book| book.section_total != 0),
-        area.width,
-    );
     let body_height = area.height - 3;
     let header = Rect::new(content.x, area.y, content.width, 1);
     let body = Rect::new(content.x, area.y + 1, content.width, body_height);
     let status = Rect::new(content.x, area.y + 1 + body_height, content.width, 1);
-    let footer = Rect::new(area.x, area.y + 2 + body_height, area.width, 1);
 
     render_projected_line(frame.buffer_mut(), header, &header_text, symbols)?;
     render_centered_line(frame.buffer_mut(), body, PENDING_MESSAGE, symbols)?;
     render_projected_line(frame.buffer_mut(), status, &status_text, symbols)?;
-    render_projected_line(frame.buffer_mut(), footer, footer_text, symbols)
+    render_footer(
+        frame.buffer_mut(),
+        content,
+        state.book,
+        state.status,
+        symbols,
+    )
+}
+
+fn render_footer(
+    buffer: &mut Buffer,
+    content: Rect,
+    book: Option<BookState<'_>>,
+    status: SearchStatus<'_>,
+    symbols: &mut FrameSymbolMeter,
+) -> Result<(), TutError> {
+    let sections = book.is_some_and(|book| book.section_total != 0);
+    let text = view_footer_for(status, sections, content.width);
+    let row = Rect::new(content.x, content.bottom() - 1, content.width, 1);
+    render_projected_line(buffer, row, text, symbols)
 }
 
 fn centered_column(area: Rect, width: u16) -> Rect {
@@ -1344,11 +1356,15 @@ mod tests {
 
         assert_eq!(
             view_footer_for(SearchStatus::None, true, 80),
-            "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches"
+            "q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages"
         );
         assert_eq!(
             view_footer_for(committed, true, 40),
-            "Esc clear n/N [/] sections q quit F1"
+            "Esc clear n/N t list [ ] q quit F1"
+        );
+        assert_eq!(
+            view_footer_for(SearchStatus::None, true, 16),
+            "q quit F1 t list"
         );
         assert_eq!(
             view_footer_for(draft, true, 40),
@@ -1488,8 +1504,36 @@ mod tests {
         assert!(!row_text(&buffer, 2).contains("91/2178"));
         assert_eq!(
             row_text(&buffer, 3),
-            "q quit  F1 help  / search  [/] sections  j/k lines  Space/b pages  n/N matches"
+            "          q quit  F1 help  / search  t sections  [ ] prev/next  j/k  Space/b pages"
         );
+    }
+
+    #[test]
+    fn pending_book_footer_uses_the_reading_width_and_search_mode() {
+        let mut pending = PendingState {
+            filename: "book.epub",
+            path: "/tmp/book.epub",
+            book: Some(BookState {
+                title: Some("Book"),
+                creator: None,
+                section_title: Some("First"),
+                section_ordinal: Some(1),
+                section_total: 4,
+                heading_ranges: &[],
+            }),
+            body_width: 36,
+            status: SearchStatus::None,
+            repeat: None,
+        };
+        let screen = draw_state(&ViewState::Pending(PendingState { ..pending }), 40, 4);
+        assert_eq!(row_text(&screen, 3), "  q quit F1 help / search t sections");
+        pending.status = SearchStatus::Draft {
+            draft: "t",
+            limit_hit: false,
+        };
+        let screen = draw_state(&ViewState::Pending(pending), 40, 4);
+        assert_eq!(row_text(&screen, 2), "  /t");
+        assert_eq!(row_text(&screen, 3), "  Esc cancel  Enter F1");
     }
 
     #[test]

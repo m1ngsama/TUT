@@ -144,6 +144,8 @@ the count above 9999 is rejected while the existing prefix is preserved.
 
 ### EPUB sections
 
+The title, status line, and keyboard hints align with the reading column.
+When sections are available, the reading hints include `t`.
 Press `t` while reading to select a section by title. The list opens at the
 current section, or the first entry if you are reading the front matter.
 A `>` pointer and reverse video mark the selected title.

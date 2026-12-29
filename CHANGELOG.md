@@ -18,6 +18,8 @@ tag does not describe the present program or its compatibility.
 
 - F1 help uses shorter commands in narrow windows so the descriptions
   fit without cutting off words.
+- EPUB keyboard hints align with the reading column and show `t` when
+  the book has sections. During search entry, `t` remains ordinary text.
 - EPUB search drafts keep the latest text visible in narrow windows.
   In a first-level heading, the underline follows the current match.
 - Resizing an EPUB during search entry finishes laying out the current
