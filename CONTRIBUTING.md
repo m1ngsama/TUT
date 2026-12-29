@@ -48,6 +48,23 @@ cargo +1.88.0 clippy --all-targets --all-features --locked -- -D warnings
 cargo +1.88.0 test --all-targets --locked
 ```
 
+## CI and release checks
+
+Every pull request and push to `main` runs tests on Ubuntu and an Intel
+Mac. The macOS job exercises real pseudo-terminals, signals, and file
+aliases. Ubuntu also checks the minimum Rust version, release builds with
+overflow checks, resource bounds, and the source package.
+
+Open release pull requests from a branch named `release/<version>`, such
+as `release/0.1.0`. These pull requests run the same tests on an Apple
+silicon Mac as well. Wait for both Mac jobs to pass before tagging.
+
+To test both Mac architectures and Ubuntu on a branch, select **Run
+workflow** in [CI](https://github.com/m1ngsama/TUT/actions/workflows/ci.yml).
+For a fresh dependency check, use the
+[security audit](https://github.com/m1ngsama/TUT/actions/workflows/security-audit.yml).
+Manual runs do not cancel automatic checks on the same branch.
+
 ## Change requirements
 
 - Preserve public CLI, key, exit-status, environment, and documented-limit
