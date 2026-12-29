@@ -21,8 +21,9 @@ tag does not describe the present program or its compatibility.
   section without losing the draft or leaving a stale progress message.
 - After an EPUB search jump, the status line and section keys now follow
   the match even when the top of the screen shows the previous section.
-- When a fullwidth comma (`，`) would wrap onto a new line, TUT moves the
-  preceding character with it if both fit.
+- Soft wrapping keeps common Chinese opening and closing punctuation
+  with adjacent text when it fits. Ordinary spaces take precedence over
+  nonbreaking spaces when choosing a line break.
 
 ## 0.0.6 - pending release
 

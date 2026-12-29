@@ -9,9 +9,12 @@ tut \- read UTF-8 text and EPUB books in the terminal
 is a full-screen reader for local UTF-8 text and reflowable EPUB books.
 It displays the document with Unicode-aware soft wrapping and provides
 line, page, document, and literal-search navigation.
-When a fullwidth comma (U+FF0C) would wrap onto a new line,
+When space permits,
 .B tut
-moves the preceding character with it if both fit.
+keeps common Chinese opening punctuation with the following text
+and closing punctuation with the preceding text.
+It prefers an earlier ordinary space to a break at U+00A0 or U+202F.
+Either nonbreaking space can still end a line if there is no other space.
 .PP
 The contents of the document are treated as text, not as terminal commands.
 Terminal control characters are displayed as replacement characters rather

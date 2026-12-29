@@ -187,7 +187,8 @@ match also has an underline and bold text, even inside a heading.
 | EPUB linear spine | Source content across all linear-spine chapters is limited to 128 MiB combined |
 | EPUB projected text | The UTF-8 text produced from an EPUB is limited to 32 MiB |
 | Layout | Automatic soft wrap; EPUB reading columns are centered and capped at 80 cells |
-| Chinese punctuation | Soft wrapping keeps a fullwidth comma (`，`) with the preceding character when both fit |
+| Chinese punctuation | Soft wrapping keeps common opening marks such as `《` with the next character and closing marks such as `，。！？》` with the previous one when they fit |
+| Nonbreaking spaces | Prefer an earlier ordinary space to breaking at U+00A0 or U+202F. Either can still end a line when no other space is available |
 | Line endings | LF, CRLF, and CR are recognized |
 | Tabs | Expanded to four-column tab stops |
 | Control sequences | Displayed inertly; ANSI styling is not interpreted |
