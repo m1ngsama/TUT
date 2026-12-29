@@ -13,6 +13,7 @@ Read UTF-8 text or EPUB books in the terminal.
 
   -h, --help     display this help and exit
   -V, --version  output version information and exit
+      --resume   restore and save the reading position for a local file
       --log-file=FILE
                   append typed session events to FILE
 
@@ -39,6 +40,7 @@ pub(super) enum Command {
     Help,
     Version,
     Open(OpenCommand),
+    Resume(OpenCommand),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +62,7 @@ where
     let mut arguments = args.into_iter();
     let mut path = None;
     let mut log_file = None;
+    let mut resume = false;
     let mut error = None;
     let mut options = true;
     let mut saw_double_dash = false;
@@ -75,6 +78,10 @@ where
         }
         if options && (argument == "-V" || argument == "--version") {
             return Ok(Command::Version);
+        }
+        if options && argument == "--resume" {
+            resume = true;
+            continue;
         }
         if options && argument == "--log-file" {
             match arguments.next() {
@@ -113,10 +120,17 @@ where
                 input: Input::StandardInput,
                 log_file,
             })),
-            Some(path) => Ok(Command::Open(OpenCommand {
-                input: Input::Path(PathBuf::from(path)),
-                log_file,
-            })),
+            Some(path) => {
+                let command = OpenCommand {
+                    input: Input::Path(path.into()),
+                    log_file,
+                };
+                Ok(if resume {
+                    Command::Resume(command)
+                } else {
+                    Command::Open(command)
+                })
+            }
             None if saw_double_dash => Err(InvocationError::MissingPathAfterDoubleDash),
             None => Err(InvocationError::MissingPath),
         },
@@ -186,6 +200,28 @@ mod tests {
                 input: Input::Path(PathBuf::from("book.txt")),
                 log_file: Some(PathBuf::from("later.log")),
             }))
+        );
+    }
+
+    #[test]
+    fn resume_requires_an_explicit_option_and_a_file() {
+        assert_eq!(
+            parse(&["notes", "--resume"]),
+            Ok(Command::Resume(OpenCommand {
+                input: Input::Path("notes".into()),
+                log_file: None,
+            }))
+        );
+        assert_eq!(parse(&["--resume", "-"]), Ok(open(Input::StandardInput)));
+        assert_eq!(
+            parse(&["--", "--resume"]),
+            Ok(open(Input::Path("--resume".into())))
+        );
+        assert_eq!(parse(&["--resume", "--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["--resume"]), Err(InvocationError::MissingPath));
+        assert_eq!(
+            parse(&["--resume=yes", "notes"]),
+            Err(InvocationError::UnknownOption("--resume=yes".into()))
         );
     }
 

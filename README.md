@@ -91,6 +91,7 @@ Read UTF-8 text or EPUB books in the terminal.
 
   -h, --help     display this help and exit
   -V, --version  output version information and exit
+      --resume   restore and save the reading position for a local file
       --log-file=FILE
                   append typed session events to FILE
 
@@ -109,6 +110,25 @@ with `-`; use `./-` to open a file literally named `-`.
 
 `TUT_LOG_FILE` is an alternative to `--log-file`; the command-line option wins
 when both are set.
+
+## Resume reading
+
+Run `tut --resume book.epub` each time you want to pick up where you left
+off. The same option works with local text files. Press `q` to save the last
+passage you saw. TUT finds that passage again even if the terminal width
+changes. If the file changes or another file replaces it, TUT starts at the
+usual opening position.
+
+Without `--resume`, TUT neither reads nor writes saved positions. Standard
+input always skips them. Interrupting a session leaves the previous position
+intact.
+
+TUT keeps up to 128 file fingerprints and text offsets in
+`$XDG_STATE_HOME/tut/positions`. If `XDG_STATE_HOME` is empty, unset, or
+relative, TUT uses `$HOME/.local/state/tut/positions`. This private file
+contains no paths, document text, searches, or session marks. TUT reports a
+damaged file and leaves it intact. To clear all positions, close TUT and
+remove the file.
 
 ## Keys
 
@@ -221,7 +241,7 @@ To read a plain UTF-8 file with that extension, use `tut - < file.epub`.
 TUT extracts paragraphs, lists, table cells, preformatted text, captions, and
 useful image descriptions from the book's XHTML.
 
-Books open at their first heading. Press `g` to see any earlier text.
+By default, books open at their first heading. Press `g` to see any earlier text.
 The `[` and `]` keys follow the EPUB 2 NCX or EPUB 3 navigation document.
 TUT uses XHTML headings only if it finds no usable navigation entries.
 If the book omits chapters from its navigation, use `/` to search for a

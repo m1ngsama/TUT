@@ -74,6 +74,14 @@ Display a short help message and exit.
 .BR \-V ", " \-\-version
 Display version, copyright, and license information and exit.
 .TP
+.B \-\-resume
+Restore the last reading position for an unchanged local text or EPUB file.
+Press q to save the last passage displayed.
+TUT locates the passage again at the current terminal width.
+An interrupt leaves the previous position intact.
+TUT ignores this option for standard input.
+Without this option, TUT neither reads nor writes saved positions.
+.TP
 .BR \-\-log-file = FILE
 Append typed session and runtime events to
 .IR FILE .
@@ -214,12 +222,26 @@ Suspend through Unix terminal job control.
 The terminal is restored before stopping and rebuilt after continuation.
 .SH ENVIRONMENT
 .TP
+.B XDG_STATE_HOME
+Base directory for saved positions.
+If this value is unset, empty, or relative, TUT uses
+.IR $HOME/.local/state .
+.TP
 .B TUT_LOG_FILE
 Use its nonempty value as the session log pathname when
 .B \-\-log-file
 was not specified.
 The command-line option takes precedence.
 .SH FILES
+.TP
+.I $XDG_STATE_HOME/tut/positions
+With
+.BR \-\-resume ,
+TUT keeps up to 128 file fingerprints and text offsets (11,272 bytes).
+The file contains no paths, document text, searches, or session marks.
+The user must own the tut directory (mode 0700) and file (mode 0600).
+TUT reports damaged data and leaves the file intact.
+To clear all positions, close TUT and remove this file.
 .TP
 .B /dev/tty
 The controlling terminal used for interactive commands when document data is

@@ -1521,6 +1521,163 @@ mod pty {
         assert_session_terminal_restored(&pty);
     }
 
+    fn position_reader(
+        home: &Path,
+        input: TestInput<'_>,
+        columns: u16,
+        options: &[&str],
+    ) -> io::Result<PtyChild> {
+        let (master, terminal, name, initial) = open_test_pty()?;
+        let probe = master.try_clone()?;
+        termios::tcsetwinsize(
+            &terminal,
+            Winsize {
+                ws_row: 8,
+                ws_col: columns,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )?;
+        let mut command = tut();
+        command
+            .env("XDG_STATE_HOME", home)
+            .args(options)
+            .stdout(Stdio::from(terminal.try_clone()?))
+            .stderr(Stdio::piped());
+        match input {
+            TestInput::Path(path) => command.arg(path).stdin(Stdio::from(terminal)),
+            TestInput::StandardInput(_) => command.arg("-").stdin(Stdio::piped()),
+            _ => unreachable!("position tests use a path or a finite pipe"),
+        };
+        configure_child_session(&mut command, Some(name));
+        PtyChild::finish_spawn(command.spawn()?, input, master, probe, initial, None)
+    }
+
+    fn quit_reader(mut pty: PtyChild) {
+        pty.write_command(b"q").unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(0));
+        assert!(pty.stderr_output.is_empty());
+        assert_session_terminal_restored(&pty);
+    }
+
+    fn save_passage(home: &Path) -> std::path::PathBuf {
+        let path = home.join("private-title.txt");
+        let text = format!(
+            "OPENING\n{}RETURN_HERE\n{}CLOSING",
+            "x".repeat(7 * 80),
+            "y\n".repeat(10)
+        );
+        std::fs::write(&path, text).unwrap();
+        let mut pty = position_reader(home, TestInput::Path(&path), 80, &["--resume"]).unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        pty.write_command(b"8j").unwrap();
+        pty.wait_for(b"RETURN_HERE").unwrap();
+        quit_reader(pty);
+        path
+    }
+
+    #[test]
+    fn resume_returns_to_the_saved_passage_after_a_width_change() {
+        let home = tempdir().unwrap();
+        let path = save_passage(home.path());
+        let input = TestInput::Path(&path);
+        let positions = home.path().join("tut/positions");
+        let before = std::fs::read(&positions).unwrap();
+        let data = String::from_utf8_lossy(&before);
+        assert!(!data.contains("private-title"));
+        assert!(!data.contains("RETURN_HERE"));
+
+        let mut plain = position_reader(home.path(), input, 32, &[]).unwrap();
+        plain.wait_for(b"OPENING").unwrap();
+        plain.write_command(b"G").unwrap();
+        plain.wait_for(b"CLOSING").unwrap();
+        quit_reader(plain);
+        assert_eq!(std::fs::read(&positions).unwrap(), before);
+
+        let mut resumed = position_reader(home.path(), input, 32, &["--resume"]).unwrap();
+        resumed.wait_for(b"RETURN_HERE").unwrap();
+        quit_reader(resumed);
+    }
+
+    #[test]
+    fn resume_does_not_overwrite_a_newer_position_from_an_idle_reader() {
+        let home = tempdir().unwrap();
+        let path = save_passage(home.path());
+        let input = TestInput::Path(&path);
+        let mut idle = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        idle.wait_for(b"RETURN_HERE").unwrap();
+        let mut active = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        active.wait_for(b"RETURN_HERE").unwrap();
+        active.write_command(b"G").unwrap();
+        active.wait_for(b"CLOSING").unwrap();
+        quit_reader(active);
+        quit_reader(idle);
+        let mut reopened = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        reopened.wait_for(b"CLOSING").unwrap();
+        quit_reader(reopened);
+    }
+
+    #[test]
+    fn resume_keeps_the_previous_position_on_interrupt() {
+        let home = tempdir().unwrap();
+        let path = save_passage(home.path());
+        let positions = home.path().join("tut/positions");
+        let before = std::fs::read(&positions).unwrap();
+        let mut pty =
+            position_reader(home.path(), TestInput::Path(&path), 80, &["--resume"]).unwrap();
+        pty.wait_for(b"RETURN_HERE").unwrap();
+        let start = pty.output.len();
+        pty.write_command(b"g").unwrap();
+        pty.wait_for_after(start, b"OPENING").unwrap();
+        pty.write_command(b"\x03").unwrap();
+        assert_eq!(pty.wait().unwrap().code(), Some(130));
+        assert_eq!(pty.stderr_output, b"tut: interrupted by SIGINT\n");
+        assert_session_terminal_restored(&pty);
+        assert_eq!(std::fs::read(positions).unwrap(), before);
+    }
+
+    #[test]
+    fn resume_ignores_a_replacement_at_the_same_path() {
+        let home = tempdir().unwrap();
+        let path = save_passage(home.path());
+        let replacement = home.path().join("replacement");
+        std::fs::copy(&path, &replacement).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        let mut pty =
+            position_reader(home.path(), TestInput::Path(&path), 80, &["--resume"]).unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        quit_reader(pty);
+    }
+
+    #[test]
+    fn resume_leaves_standard_input_private() {
+        let home = tempdir().unwrap();
+        let input = TestInput::StandardInput(b"OPENING\n1\n2\n3\n4\n5\n6\nCLOSING");
+        let mut pty = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        pty.wait_for(b"OPENING").unwrap();
+        pty.write_command(b"G").unwrap();
+        pty.wait_for(b"CLOSING").unwrap();
+        quit_reader(pty);
+        assert!(!home.path().join("tut/positions").exists());
+    }
+
+    #[test]
+    fn resume_reopens_an_epub_at_the_selected_section() {
+        let home = tempdir().unwrap();
+        let book = epub_fixture();
+        let input = TestInput::Path(book.path());
+        let mut first = position_reader(home.path(), input, 80, &["--resume"]).unwrap();
+        first.wait_for(b"section 1/2").unwrap();
+        first.write_command(b"]").unwrap();
+        first.wait_for(b"section 2/2").unwrap();
+        quit_reader(first);
+
+        let mut next = position_reader(home.path(), input, 40, &["--resume"]).unwrap();
+        next.wait_for(b"section 2/2").unwrap();
+        next.wait_for(b"EPUB_SECOND_SECTION_SENTINEL").unwrap();
+        quit_reader(next);
+    }
+
     #[test]
     fn session_logs_are_private_typed_and_cli_configuration_wins() {
         let directory = tempdir().unwrap();

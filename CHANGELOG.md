@@ -10,6 +10,9 @@ tag does not describe the present program or its compatibility.
 
 ### Added
 
+- Run `tut --resume FILE` to save your place on normal exit and return to
+  it next time. TUT skips saved positions for standard input and whenever
+  you omit `--resume`.
 - Set a session mark with `ma` and return with `'a`. Use any lowercase
   letter from a to z. Marks follow the text when the window changes size.
 - Press `t` in an EPUB to browse sections by title. Enter jumps to the
@@ -18,6 +21,9 @@ tag does not describe the present program or its compatibility.
 
 ### Fixed
 
+- Resizing the terminal and changing it back keeps your place in a long
+  line. Near the end of a book, scrolling up from a section heading now
+  moves by the requested number of rows.
 - F1 help uses shorter commands in narrow windows so the descriptions
   fit without cutting off words.
 - EPUB keyboard hints align with the reading column and show `t` when

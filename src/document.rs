@@ -305,6 +305,28 @@ impl Document {
         self.store.input_identity()
     }
 
+    pub(super) fn position_key(&self) -> Option<[u64; 10]> {
+        match &self.store {
+            DocumentStore::File(store) => {
+                let file = store.input_fingerprint()?;
+                Some([
+                    file.device,
+                    file.inode,
+                    file.length,
+                    file.modified_seconds as u64,
+                    file.modified_nanoseconds as u64,
+                    file.changed_seconds as u64,
+                    file.changed_nanoseconds as u64,
+                    u64::from(store.origin.is_some()),
+                    self.source_start.get(),
+                    self.source_end.get(),
+                ])
+            }
+            #[cfg(test)]
+            DocumentStore::InMemory(_) => None,
+        }
+    }
+
     pub(super) const fn content_len(&self) -> u64 {
         self.source_end.get() - self.source_start.get()
     }
@@ -769,11 +791,18 @@ impl<'document> DocumentReader<'document> {
         offset: SourceOffset,
         message: &'static str,
     ) -> Result<(), LoadError> {
-        if offset < self.source_start() || offset > self.source_end() {
+        if !self.is_char_boundary(offset)? {
             return Err(self.protocol_error(message));
         }
+        Ok(())
+    }
+
+    pub(super) fn is_char_boundary(&mut self, offset: SourceOffset) -> Result<bool, LoadError> {
+        if offset < self.source_start() || offset > self.source_end() {
+            return Ok(false);
+        }
         if offset == self.source_end() {
-            return Ok(());
+            return Ok(true);
         }
         #[cfg(test)]
         {
@@ -782,10 +811,7 @@ impl<'document> DocumentReader<'document> {
         self.document
             .store
             .copy_bytes(offset, 1, &mut self.cache.chunk)?;
-        if self.cache.chunk[0] & 0b1100_0000 == 0b1000_0000 {
-            return Err(self.protocol_error(message));
-        }
-        Ok(())
+        Ok(self.cache.chunk[0] & 0b1100_0000 != 0b1000_0000)
     }
 
     fn protocol_error(&self, message: &'static str) -> LoadError {
@@ -1730,16 +1756,18 @@ impl FileStore {
         )
     }
 
+    fn input_fingerprint(&self) -> Option<FileFingerprint> {
+        match (&self.origin, self.stability) {
+            (Some(origin), _) => Some(origin.fingerprint),
+            (None, FileStability::Tracked(fingerprint)) => Some(fingerprint),
+            (None, FileStability::PrivateSnapshot) => None,
+        }
+    }
+
     fn input_identity(&self) -> Option<InputIdentity<'_>> {
-        let path = self.path_binding.as_ref()?;
-        let fingerprint = match (&self.origin, self.stability) {
-            (Some(origin), _) => origin.fingerprint,
-            (None, FileStability::Tracked(fingerprint)) => fingerprint,
-            (None, FileStability::PrivateSnapshot) => return None,
-        };
         Some(InputIdentity {
-            path,
-            file: fingerprint.identity(),
+            path: self.path_binding.as_ref()?,
+            file: self.input_fingerprint()?.identity(),
         })
     }
 

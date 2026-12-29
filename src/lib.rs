@@ -18,6 +18,7 @@ mod line_index;
 mod locator;
 mod observer;
 mod path_binding;
+mod positions;
 mod search;
 mod source;
 mod tui;
@@ -31,6 +32,7 @@ pub use error::{
     TutError,
 };
 use observer::{InputKind, Observer, SessionOutcome};
+use positions::Positions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunResult {
@@ -46,11 +48,12 @@ where
     match cli::parse_args(args)? {
         Command::Help => Ok(RunResult::Help),
         Command::Version => Ok(RunResult::Version),
-        Command::Open(command) => run_open(command),
+        Command::Open(command) => run_open(command, false),
+        Command::Resume(command) => run_open(command, true),
     }
 }
 
-fn run_open(command: OpenCommand) -> Result<RunResult, TutError> {
+fn run_open(command: OpenCommand, resume: bool) -> Result<RunResult, TutError> {
     let lease = tui::acquire_session()?;
     let log_file = command.log_file.or_else(|| {
         env::var_os("TUT_LOG_FILE")
@@ -59,25 +62,19 @@ fn run_open(command: OpenCommand) -> Result<RunResult, TutError> {
     });
     let mut observer = Observer::new(log_file);
 
-    match command.input {
+    let (document, mut handlers, input) = match command.input {
         Input::Path(path) => {
             if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
                 return Err(TutError::NotATerminal);
             }
 
-            let mut handlers = tui::install_signal_handlers(lease)?;
+            let handlers = tui::install_signal_handlers(lease)?;
             let document = if epub::is_path(&path) {
                 epub::load(path)
             } else {
                 document::load(path)
             };
-            let result = match document {
-                Ok(document) => {
-                    run_document(document, &mut handlers, &mut observer, InputKind::Path)
-                }
-                Err(error) => Err(error.into()),
-            };
-            finish_signal_handlers(handlers, result)
+            (document, handlers, InputKind::Path)
         }
         Input::StandardInput => {
             let stdin_is_terminal = io::stdin().is_terminal();
@@ -94,15 +91,51 @@ fn run_open(command: OpenCommand) -> Result<RunResult, TutError> {
                 ensure_standard_input_readable(&input)?;
                 document::load_standard_input(&mut input)?
             };
-            let mut handlers = tui::install_signal_handlers(lease)?;
-            let result = run_document(
-                document,
-                &mut handlers,
-                &mut observer,
-                InputKind::StandardInput,
-            );
-            finish_signal_handlers(handlers, result)
+            let handlers = tui::install_signal_handlers(lease)?;
+            (Ok(document), handlers, InputKind::StandardInput)
         }
+    };
+
+    let prepared = document.map_err(TutError::from).and_then(|document| {
+        let mut app = App::new(document);
+        let positions = if resume && handlers.state().received().is_none() {
+            let key = app
+                .document()
+                .position_key()
+                .expect("only paths enable resume");
+            let positions =
+                Positions::open(key, observer.pending_path()).map_err(position_error)?;
+            let initial = positions.load().map_err(position_error)?;
+            if let Some(offset) = initial {
+                app.resume_at(offset)?;
+            }
+            Some((positions, initial))
+        } else {
+            None
+        };
+        Ok((app, positions))
+    });
+    let (mut app, positions) = match prepared {
+        Ok(pair) => pair,
+        Err(error) => return finish_signal_handlers(handlers, Err(error)),
+    };
+    let result = run_document(&mut app, &mut handlers, &mut observer, input);
+    let result = finish_signal_handlers(handlers, result)?;
+    if result == RunResult::Completed(RunOutcome::Normal)
+        && let Some((positions, initial)) = positions
+        && let Some(offset) = app.last_displayed()
+        && Some(offset) != initial
+    {
+        app.document().validate()?;
+        positions.save(offset).map_err(position_error)?;
+    }
+    Ok(result)
+}
+
+fn position_error(source: io::Error) -> TutError {
+    TutError::Io {
+        operation: "access saved reading positions",
+        source,
     }
 }
 
@@ -128,7 +161,7 @@ fn ensure_standard_input_readable(input: &impl AsFd) -> Result<(), LoadError> {
 }
 
 fn run_document(
-    document: document::Document,
+    app: &mut App,
     handlers: &mut tui::SignalHandlers,
     observer: &mut Observer,
     input: InputKind,
@@ -136,6 +169,7 @@ fn run_document(
     if let Some(signal) = handlers.state().received() {
         return Ok(RunResult::Completed(RunOutcome::Signal(signal)));
     }
+    let document = app.document();
     let start = observer
         .start(input, document.content_len(), document.input_identity())
         .map_err(TutError::from);
@@ -155,12 +189,7 @@ fn run_document(
     let result = if let Some(signal) = handlers.state().received() {
         Ok(RunResult::Completed(RunOutcome::Signal(signal)))
     } else {
-        let mut app = App::new(document);
-        if let Some(signal) = handlers.state().received() {
-            Ok(RunResult::Completed(RunOutcome::Signal(signal)))
-        } else {
-            tui::run(&mut app, handlers, observer).map(RunResult::Completed)
-        }
+        tui::run(app, handlers, observer).map(RunResult::Completed)
     };
     let result = promote_run_signal(result, handlers.state());
     let outcome = match &result {
