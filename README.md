@@ -7,18 +7,19 @@ Open a book, search a text file, or pipe a command's output into TUT.
 Text wraps to fit the window. EPUB books use a centered column up to 80
 cells wide.
 
-[v0.0.5](https://github.com/m1ngsama/TUT/releases/tag/v0.0.5) reads plain
-text. The `main` branch adds EPUB support. See the [changelog](CHANGELOG.md)
-for the release status of the section list, session marks, and saved positions.
+[TUT 0.1.0](https://github.com/m1ngsama/TUT/releases/tag/v0.1.0) lets you
+browse chapters by title, mark passages, and pick up where you left off.
+See the [changelog](CHANGELOG.md) for upgrade notes.
 
 ## Install from source
 
-On Linux and macOS, use Git and Rust 1.88.0 or newer to install from `main`.
-To try a pull request, check out its branch before running `cargo install`.
+On Linux and macOS, you need Git and Rust 1.88.0 or newer.
+To build from `main`, omit the `git switch` command.
 
 ```sh
 git clone https://github.com/m1ngsama/TUT.git
 cd TUT
+git switch --detach v0.1.0
 cargo install --path . --locked
 tut docs/PROJECT.md
 ```
