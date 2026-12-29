@@ -181,6 +181,30 @@ const TINY_COPY: &[CopyTier] = &[
         text: "q",
     },
 ];
+const NARROW_HELP: &[&str] = &[
+    "1-9 + j/k repeat",
+    "/ search",
+    "n/N next/prev",
+    "j/k down/up",
+    "Space/b pages",
+    "g/G start/end",
+    "^D/^U half page",
+    "Esc clear search",
+    "q quit reader",
+    "Ctrl-C interrupt",
+];
+const SHORT_HELP: &[&str] = &[
+    "1-9  repeat a motion",
+    "/ search  Up recall",
+    "n/N  next/prev match",
+    "j/k  line down/up",
+    "Space/b  page down/up",
+    "g/G  start/end",
+    "Ctrl-D/U  half page",
+    "Esc  clear search",
+    "q    quit reader",
+    "Ctrl-C  interrupt",
+];
 const COMPACT_HELP: &[&str] = &[
     "1-9 + j/k/page/n/N    repeat relative",
     "/ search  Up recall  Ctrl-U clear",
@@ -384,13 +408,16 @@ fn render_sections(
         .min(sections.len().saturating_sub(visible));
     for (index, y) in (first..sections.len()).zip(area.y + 1..footer.y) {
         let section = &sections[index];
-        if index == selected {
+        let style = if index == selected {
             render_projected_line(buffer, Rect::new(area.x, y, 1, 1), ">", symbols)?;
-        }
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        };
         let indent = 2 + 2 * u16::from((section.level() - 1).min(3));
         let row = Rect::new(area.x + indent, y, area.width - indent, 1);
         let text = ellipsize_end(&sanitize_text(section.title()), row.width)?;
-        render_projected_line(buffer, row, &text, symbols)?;
+        render_styled_line(buffer, row, &text, style, symbols)?;
     }
     render_projected_line(
         buffer,
@@ -410,27 +437,38 @@ fn render_help(
     let title = Rect::new(area.x, area.y, area.width, 1);
     let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
     let body_height = area.height - 2;
-    let full = usize::from(body_height) >= FULL_HELP.len() + usize::from(book);
-    let line_count = if full {
-        FULL_HELP.len() + usize::from(book)
-    } else {
-        COMPACT_HELP.len() + usize::from(book)
+    let full = area.width >= 46 && usize::from(body_height) >= FULL_HELP.len() + usize::from(book);
+    let (lines, section_index, section_help) = match area.width {
+        _ if full => (FULL_HELP, BOOK_FULL_HELP_INDEX, BOOK_FULL_HELP),
+        44.. => (COMPACT_HELP, 0, BOOK_COMPACT_HELP),
+        24.. => (SHORT_HELP, 0, "[ ]  prev/next section"),
+        _ => (NARROW_HELP, 0, "[/] sections"),
     };
 
     let help_title = match (book, area.width) {
+        (false, 16) => "TUT keyboard",
         (false, _) => HELP_TITLE,
         (true, 29..) => "TUT keyboard help  t sections",
         (true, _) => "Help  t sections",
     };
     render_projected_line(frame.buffer_mut(), title, help_title, symbols)?;
-    for relative_y in 0..line_count.min(usize::from(body_height)) {
-        let line = help_line(full, book, relative_y)
-            .expect("help line indexes remain within the selected copy");
-        let y = area.y + 1 + u16::try_from(relative_y).expect("help rows fit the terminal height");
-        render_projected_line(
+    let (before, after) = lines.split_at(section_index);
+    let guide = before
+        .iter()
+        .copied()
+        .chain(book.then_some(section_help))
+        .chain(after.iter().copied());
+    for (line, y) in guide.zip(area.y + 1..footer.y) {
+        let style = if full && !line.starts_with(' ') {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        render_styled_line(
             frame.buffer_mut(),
             Rect::new(area.x, y, area.width, 1),
             line,
+            style,
             symbols,
         )?;
     }
@@ -443,22 +481,6 @@ fn render_help(
         },
     );
     render_projected_line(frame.buffer_mut(), footer, footer_text, symbols)
-}
-
-fn help_line(full: bool, book: bool, index: usize) -> Option<&'static str> {
-    if !full {
-        if book && index == 0 {
-            return Some(BOOK_COMPACT_HELP);
-        }
-        return COMPACT_HELP
-            .get(index.saturating_sub(usize::from(book)))
-            .copied();
-    }
-    if book && index == BOOK_FULL_HELP_INDEX {
-        return Some(BOOK_FULL_HELP);
-    }
-    let index = index.saturating_sub(usize::from(book && index > BOOK_FULL_HELP_INDEX));
-    FULL_HELP.get(index).copied()
 }
 
 fn render_body(
@@ -672,6 +694,16 @@ fn render_projected_line(
     text: &str,
     symbols: &mut FrameSymbolMeter,
 ) -> Result<(), TutError> {
+    render_styled_line(buffer, area, text, Style::default(), symbols)
+}
+
+fn render_styled_line(
+    buffer: &mut Buffer,
+    area: Rect,
+    text: &str,
+    style: Style,
+    symbols: &mut FrameSymbolMeter,
+) -> Result<(), TutError> {
     let Some(content_width) = ContentWidth::new(area.width) else {
         return Ok(());
     };
@@ -698,7 +730,7 @@ fn render_projected_line(
             area.y,
             span.standalone_text(&row),
             &span,
-            Style::default(),
+            style,
             symbols,
         )?;
         column = DisplayColumn::new(column.get() + u32::from(width));
@@ -1718,6 +1750,55 @@ mod tests {
         );
         assert!(row_text(&compact, 1).starts_with("[/] sections"));
         assert!(row_text(&compact, 2).starts_with("1-9 + j/k"));
+    }
+
+    #[test]
+    fn complete_help_lines_fit_each_width_tier() {
+        assert!(NARROW_HELP.iter().all(|line| display_width(line) <= 16));
+        assert!(SHORT_HELP.iter().all(|line| display_width(line) <= 24));
+        assert!(COMPACT_HELP.iter().all(|line| display_width(line) <= 44));
+        assert!(FULL_HELP.iter().all(|line| display_width(line) <= 46));
+        assert!(display_width(BOOK_COMPACT_HELP) <= 44);
+        assert!(display_width(BOOK_FULL_HELP) <= 46);
+    }
+
+    #[test]
+    fn help_uses_complete_short_commands_even_in_tall_narrow_windows() {
+        let help = ViewState::Help {
+            q_closes: false,
+            book: true,
+        };
+        let narrow = draw_state(&help, 16, 24);
+        assert_eq!(row_text(&narrow, 1), "[/] sections");
+        assert_eq!(row_text(&narrow, 2), "1-9 + j/k repeat");
+        assert_eq!(row_text(&narrow, 3), "/ search");
+        assert_eq!(row_text(&narrow, 23), "Esc/F1 close");
+
+        let medium = draw_state(&help, 24, 10);
+        assert_eq!(row_text(&medium, 1), "[ ]  prev/next section");
+        assert_eq!(row_text(&medium, 4), "n/N  next/prev match");
+        let short = draw_state(&help, 40, 12);
+        assert_eq!(row_text(&short, 9), "Esc  clear search");
+        assert_eq!(row_text(&draw_state(&help, 46, 24), 1), "Navigation");
+    }
+
+    #[test]
+    fn section_selection_reverses_only_the_title_and_keeps_the_pointer() {
+        let sections = [
+            BookSection::new("First".to_owned(), 1, SourceOffset::ZERO).unwrap(),
+            BookSection::new("第二章".to_owned(), 2, SourceOffset::new(10)).unwrap(),
+        ];
+        let state = ViewState::Sections {
+            sections: &sections,
+            selected: 1,
+        };
+        let screen = draw_state(&state, 16, 4);
+        assert_eq!(screen.cell((0, 2)).unwrap().symbol(), ">");
+        assert_eq!(screen.cell((2, 1)).unwrap().modifier, Modifier::empty());
+        assert_eq!(screen.cell((3, 2)).unwrap().modifier, Modifier::empty());
+        assert_eq!(screen.cell((4, 2)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(screen.cell((8, 2)).unwrap().modifier, Modifier::REVERSED);
+        assert_eq!(screen.cell((10, 2)).unwrap().modifier, Modifier::empty());
     }
 
     #[test]

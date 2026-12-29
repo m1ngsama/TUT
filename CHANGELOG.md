@@ -12,9 +12,12 @@ tag does not describe the present program or its compatibility.
 
 - Press `t` in an EPUB to browse sections by title. Enter jumps to the
   selected section. Esc returns to your place without clearing the search.
+  The selected title appears in reverse video next to the `>` pointer.
 
 ### Fixed
 
+- F1 help uses shorter commands in narrow windows so the descriptions
+  fit without cutting off words.
 - EPUB search drafts keep the latest text visible in narrow windows.
   In a first-level heading, the underline follows the current match.
 - Resizing an EPUB during search entry finishes laying out the current

@@ -112,7 +112,8 @@ when both are set.
 
 ## Keys
 
-Press `F1` in TUT for a guide adapted to the current terminal size.
+Press `F1` for a keyboard guide. It uses shorter descriptions in narrow
+windows and shows the full guide when both the width and height allow.
 
 ### Reading
 
@@ -145,6 +146,7 @@ the count above 9999 is rejected while the existing prefix is preserved.
 
 Press `t` while reading to select a section by title. The list opens at the
 current section, or the first entry if you are reading the front matter.
+A `>` pointer and reverse video mark the selected title.
 Use `j` and `k` or the arrow keys to move, PageDown and PageUp to page,
 and `g` or `G` to reach the first or last entry. Press Enter to jump.
 Esc or `t` returns to your place. Both actions preserve the search query.
