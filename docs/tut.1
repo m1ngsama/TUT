@@ -1,4 +1,4 @@
-.TH TUT 1 "August 31, 2026" "TUT" "User Commands"
+.TH TUT 1 "December 29, 2026" "TUT" "User Commands"
 .SH NAME
 tut \- read UTF-8 text and EPUB books in the terminal
 .SH SYNOPSIS
@@ -22,12 +22,20 @@ The file is checked while it is read; if it changes during the session,
 .B tut
 reports an error instead of combining inconsistent contents.
 .PP
-An EPUB path is admitted as a bounded ZIP archive and its linear spine is
-projected to UTF-8 text before terminal layout.
+TUT recognizes the
+.B .epub
+extension regardless of case.
+To read plain UTF-8 text with that extension, use
+.BR "tut \- < file.epub" .
+TUT extracts UTF-8 text from the book's linear spine before terminal layout.
 Paragraphs, lists, table cells, preformatted text, captions, and useful image
 alternative text are retained.
-EPUB 2 NCX and EPUB 3 navigation documents provide section movement, with
-XHTML headings as a fallback.
+Section movement follows the EPUB 2 NCX or EPUB 3 navigation document.
+TUT uses XHTML headings only when it finds no usable navigation entries.
+If the book omits chapters from its navigation, search for a chapter title with
+.BR / .
+After a search jump, the status line shows the section at the top of the screen,
+which can precede the highlighted match.
 Books initially open at the first projected heading;
 .B g
 also exposes earlier front matter.
